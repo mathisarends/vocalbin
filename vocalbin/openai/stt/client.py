@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 from typing import Any, Literal, cast, overload
 
@@ -7,6 +6,7 @@ from openai.types.audio import TranscriptionCreateResponse
 
 from vocalbin import ports
 from vocalbin.openai._shared import _OpenAIClientOwner
+from vocalbin.openai.stt._upload import transcribe_file
 from vocalbin.openai.stt.models import (
     SpeechToTextConfig,
     SpeechToTextFormat,
@@ -117,14 +117,16 @@ class SpeechToText(
                 raise ValueError("audio must not be empty")
             if not filename.strip():
                 raise ValueError("filename must not be blank")
-            upload = (filename, audio)
+            result = cast(
+                TranscriptionResult,
+                await self.client.audio.transcriptions.create(
+                    file=(filename, audio), **params
+                ),
+            )
         else:
-            audio_path = Path(audio)
-            upload = (audio_path.name, await asyncio.to_thread(_read_audio, audio_path))
-        result = cast(
-            TranscriptionResult,
-            await self.client.audio.transcriptions.create(file=upload, **params),
-        )
+            result = await transcribe_file(
+                self.client, Path(audio), params, resolved_config.response_format
+            )
 
         return SpeechToTextResponse(
             text=_extract_text(result),
@@ -132,14 +134,6 @@ class SpeechToText(
             response_format=resolved_config.response_format,
             raw=_serialize_result(result),
         )
-
-
-def _read_audio(path: Path) -> bytes:
-    if not path.exists():
-        raise ValueError(f"Audio file does not exist: {path}")
-    if not path.is_file():
-        raise ValueError(f"Audio path is not a file: {path}")
-    return path.read_bytes()
 
 
 def _resolve_call_config(

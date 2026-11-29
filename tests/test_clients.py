@@ -1,8 +1,13 @@
+import asyncio
+import io
 import threading
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import httpx
 import pytest
 from openai import AsyncOpenAI, omit
 from openai.types.audio import Transcription
@@ -77,28 +82,6 @@ async def test_transcribe_text_format_preserves_string_response() -> None:
     assert response.raw == "plain transcript"
 
 
-async def test_transcribe_reads_audio_from_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    loop_thread = threading.get_ident()
-    read_bytes = Path.read_bytes
-
-    def read_off_loop(path: Path) -> bytes:
-        assert threading.get_ident() != loop_thread
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "read_bytes", read_off_loop)
-    audio_path = tmp_path / "speech.wav"
-    audio_path.write_bytes(b"wave")
-    fake_client = FakeClient(transcription=Transcription(text="Hallo Datei"))
-    service = SpeechToText(client=cast(AsyncOpenAI, fake_client))
-
-    response = await service.transcribe(audio_path)
-
-    assert response.text == "Hallo Datei"
-    assert fake_client.transcriptions.calls[0]["file"] == ("speech.wav", b"wave")
-
-
 async def test_transcribe_accepts_config_and_constructor_defaults() -> None:
     fake_client = FakeClient(transcription="plain transcript")
     config = SpeechToTextConfig(response_format=SpeechToTextFormat.TEXT)
@@ -144,12 +127,11 @@ async def test_transcribe_rejects_invalid_byte_input(
 
 
 async def test_transcribe_rejects_invalid_paths(tmp_path: Path) -> None:
-    service = SpeechToText(client=cast(AsyncOpenAI, FakeClient()))
-
-    with pytest.raises(ValueError, match="does not exist"):
-        await service.transcribe(tmp_path / "missing.wav")
-    with pytest.raises(ValueError, match="not a file"):
-        await service.transcribe(str(tmp_path))
+    async with SpeechToText(api_key="local") as service:
+        with pytest.raises(ValueError, match="does not exist"):
+            await service.transcribe(tmp_path / "missing.wav")
+        with pytest.raises(ValueError, match="not a file"):
+            await service.transcribe(str(tmp_path))
 
 
 async def test_generate_returns_audio_and_content_type() -> None:
@@ -353,18 +335,175 @@ async def test_transcribe_can_reset_language_and_list_options() -> None:
     assert "include" not in client.transcriptions.calls[-1]
 
 
-async def test_openai_path_upload_keeps_filename_and_bytes(tmp_path: Path) -> None:
-    import httpx
-
-    audio = bytes(range(256)) * 512
+async def test_openai_path_upload_streams_and_rewinds_on_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    audio = bytes(range(256)) * 1025
     path = tmp_path / "recording.wav"
     path.write_bytes(audio)
+    loop_thread = threading.get_ident()
+    reads: list[int] = []
+    files: list[io.BufferedReader] = []
+    attempts = 0
+
+    class AudioFile(io.BufferedReader):
+        def read(self, size: int = -1) -> bytes:
+            assert threading.get_ident() != loop_thread
+            assert 0 < size <= 64 * 1024
+            data = super().read(size)
+            reads.append(len(data))
+            return data
+
+    def open_file(path: Path, mode: str) -> AudioFile:
+        assert threading.get_ident() != loop_thread
+        file = AudioFile(io.FileIO(path, mode))
+        files.append(file)
+        return file
+
+    class RetryTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            assert request.url.path == "/custom/audio/transcriptions"
+            assert request.headers["authorization"] == "Bearer local"
+            assert request.headers["x-test"] == "preserved"
+            assert "transfer-encoding" not in request.headers
+            if attempts == 1:
+                async for chunk in request.stream:
+                    if reads:
+                        assert chunk == audio[: 64 * 1024]
+                        assert reads == [64 * 1024]
+                        break
+                return httpx.Response(500, headers={"retry-after-ms": "1"})
+
+            body = await request.aread()
+            assert int(request.headers["content-length"]) == len(body)
+            headers = f"Content-Type: {request.headers['content-type']}\r\n\r\n"
+            multipart = BytesParser(policy=policy.default).parsebytes(
+                headers.encode() + body
+            )
+            parts = list(multipart.iter_parts())
+            uploaded = parts.pop()
+            assert uploaded.get_filename() == "recording.wav"
+            assert uploaded.get_payload(decode=True) == audio
+            fields = [
+                (
+                    part.get_param("name", header="Content-Disposition"),
+                    part.get_payload(),
+                )
+                for part in parts
+            ]
+            assert ("model", "whisper-1") in fields
+            assert ("response_format", "verbose_json") in fields
+            assert ("language", "fr") in fields
+            assert ("timestamp_granularities[]", "word") in fields
+            assert ("timestamp_granularities[]", "segment") in fields
+            assert ("chunking_strategy[type]", "server_vad") in fields
+            return httpx.Response(200, json={"text": "hello", "duration": 1.0})
+
+    async with httpx.AsyncClient(transport=RetryTransport()) as http:
+        client = AsyncOpenAI(
+            api_key="local",
+            base_url="https://example.invalid/custom/",
+            default_headers={"x-test": "preserved"},
+            http_client=http,
+        )
+        monkeypatch.setattr(Path, "open", open_file)
+        response = await SpeechToText(client=client).transcribe(
+            str(path),
+            config=SpeechToTextConfig(
+                model="whisper-1",
+                response_format=SpeechToTextFormat.VERBOSE_JSON,
+                timestamp_granularities=["word", "segment"],
+                language="de",
+                chunking_strategy={"type": "server_vad"},
+                extra_body={"language": "fr"},
+            ),
+        )
+
+    assert response.text == "hello"
+    assert response.raw["duration"] == 1.0
+    assert attempts == 2
+    assert sum(reads) == len(audio) + 64 * 1024
+    assert len(files) == 1 and files[0].closed
+
+
+async def test_openai_path_upload_keeps_plain_text_response(tmp_path: Path) -> None:
+    path = tmp_path / "speech.wav"
+    path.write_bytes(b"audio")
 
     def respond(request: httpx.Request) -> httpx.Response:
-        assert b'filename="recording.wav"' in request.content
-        assert audio in request.content
-        return httpx.Response(200, json={"text": "hello"})
+        assert b'name="response_format"\r\n\r\ntext\r\n' in request.content
+        return httpx.Response(200, text="plain transcript")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = AsyncOpenAI(api_key="local", http_client=http)
-        assert (await SpeechToText(client=client).transcribe(path)).text == "hello"
+        service = SpeechToText(client=AsyncOpenAI(api_key="local", http_client=http))
+        result = await service.transcribe(path, response_format=SpeechToTextFormat.TEXT)
+
+    assert result.text == result.raw == "plain transcript"
+
+
+@pytest.mark.parametrize("fail_open", [False, True])
+async def test_openai_path_upload_closes_file_when_open_is_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_open: bool
+) -> None:
+    path = tmp_path / "speech.wav"
+    path.write_bytes(b"audio")
+    opening = threading.Event()
+    release = threading.Event()
+    files: list[io.FileIO] = []
+
+    def open_file(path: Path, mode: str) -> io.FileIO:
+        opening.set()
+        assert release.wait(timeout=5)
+        if fail_open:
+            raise OSError("open failed")
+        file = io.FileIO(path, mode)
+        files.append(file)
+        return file
+
+    async with SpeechToText(api_key="local") as service:
+        monkeypatch.setattr(Path, "open", open_file)
+        task = asyncio.create_task(service.transcribe(path))
+        try:
+            assert await asyncio.to_thread(opening.wait, 5)
+            task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    if not fail_open:
+        assert len(files) == 1 and files[0].closed
+
+
+async def test_openai_path_upload_closes_file_when_send_is_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "speech.wav"
+    path.write_bytes(b"audio")
+    files: list[io.FileIO] = []
+    sending = asyncio.Event()
+
+    def open_file(path: Path, mode: str) -> io.FileIO:
+        file = io.FileIO(path, mode)
+        files.append(file)
+        return file
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        assert b"audio" in request.content
+        sending.set()
+        await asyncio.Event().wait()
+        raise AssertionError("Expected cancellation")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        service = SpeechToText(client=AsyncOpenAI(api_key="local", http_client=http))
+        monkeypatch.setattr(Path, "open", open_file)
+        task = asyncio.create_task(service.transcribe(path))
+        async with asyncio.timeout(5):
+            await sending.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert len(files) == 1 and files[0].closed

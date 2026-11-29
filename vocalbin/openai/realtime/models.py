@@ -1,6 +1,8 @@
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+PCM_SAMPLE_RATE: Final = 24000
 
 type TranscriptionModel = Literal[
     "whisper-1",

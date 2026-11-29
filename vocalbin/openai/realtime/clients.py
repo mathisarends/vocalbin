@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 
 from vocalbin.openai.credentials import Credentials
 from vocalbin.openai.realtime import ports
+from vocalbin.openai.realtime._resampling import _MicrophoneResampler
 from vocalbin.openai.realtime.audio import MicrophoneInput
 from vocalbin.openai.realtime.base import (
     TRANSCRIPTION_SPEC,
@@ -28,6 +29,7 @@ from vocalbin.openai.realtime.messages import (
     RealtimeTranslationSessionUpdate,
 )
 from vocalbin.openai.realtime.models import (
+    PCM_SAMPLE_RATE,
     SessionType,
     TranscriptionConfig,
     TranslationConfig,
@@ -147,11 +149,8 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         provider: ports.Provider,
         model: str,
     ) -> None:
-        if (
-            isinstance(audio_input, MicrophoneInput)
-            and audio_input.sample_rate != 24000
-        ):
-            raise ValueError("OpenAI realtime microphone input requires 24000 Hz PCM.")
+        self._resampler: _MicrophoneResampler | None = None
+        self._audio_send_lock = asyncio.Lock()
         self._startup_task: asyncio.Task[None] | None = None
         self._stop_lock = asyncio.Lock()
         self._spec: RealtimeSessionSpec[EventT] = spec
@@ -206,6 +205,13 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
                     await self._connection.close()
 
     async def _start(self) -> None:
+        if (
+            isinstance(self._audio_input, MicrophoneInput)
+            and self._audio_input.sample_rate != PCM_SAMPLE_RATE
+        ):
+            self._resampler = await asyncio.to_thread(
+                _MicrophoneResampler, self._audio_input.sample_rate
+            )
         await self._connection.connect()
         await self._connection.send(self._session_update)
         await self._audio_input.start()
@@ -252,17 +258,28 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
     async def _finish_input(self) -> None:
         await self._connection.send(self._spec.input_finished())
 
+    async def _send_chunk(self, chunk: bytes) -> None:
+        if chunk:
+            await self._connection.send(self._spec.audio_append.from_audio(chunk))
+
+    async def _drain_resampler(self) -> None:
+        if self._resampler is not None:
+            await self._send_chunk(self._resampler.drain())
+
     async def _send_audio(self) -> None:
         try:
             async for chunk in self._audio_input.stream_chunks():
-                if self._stop_called or not self._connection.is_connected:
-                    return
-                if not chunk:
-                    continue
-                await self._connection.send(self._spec.audio_append.from_audio(chunk))
-            self._input_finished = True
-            if not self._stop_called and self._connection.is_connected:
-                await self._finish_input()
+                async with self._audio_send_lock:
+                    if self._stop_called or not self._connection.is_connected:
+                        return
+                    if chunk and self._resampler is not None:
+                        chunk = self._resampler.convert(chunk)
+                    await self._send_chunk(chunk)
+            async with self._audio_send_lock:
+                self._input_finished = True
+                if not self._stop_called and self._connection.is_connected:
+                    await self._drain_resampler()
+                    await self._finish_input()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -321,11 +338,15 @@ class Transcriber(
         await self._connection.send(RealtimeTranscriptionAudioClear())
 
     async def flush(self) -> None:
-        if not self._session_started:
-            raise RuntimeError("Cannot flush before stream() has started.")
-        if not self._connection.is_connected:
-            raise RuntimeError("Cannot flush after the realtime session has closed.")
-        await self._connection.send(self._spec.input_finished())
+        async with self._audio_send_lock:
+            if not self._session_started:
+                raise RuntimeError("Cannot flush before stream() has started.")
+            if not self._connection.is_connected:
+                raise RuntimeError(
+                    "Cannot flush after the realtime session has closed."
+                )
+            await self._drain_resampler()
+            await self._connection.send(self._spec.input_finished())
 
 
 class Translator(

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import sys
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -871,9 +872,120 @@ async def test_stop_interrupts_realtime_handshake(monkeypatch: pytest.MonkeyPatc
     assert not source.started
 
 
-def test_realtime_requires_a_24khz_microphone() -> None:
-    with pytest.raises(ValueError, match="24000 Hz"):
-        Transcriber(audio_input=MicrophoneInput(sample_rate=16000), api_key="test")
+class FiniteMicrophone(MicrophoneInput):
+    def __init__(self, sample_rate: int, source: AsyncIterator[bytes]) -> None:
+        super().__init__(sample_rate=sample_rate)
+        self.source = source
+
+    async def start(self) -> None:
+        pass
+
+    def stream_chunks(self) -> AsyncIterator[bytes]:
+        return self.source
+
+
+@pytest.mark.parametrize("rate", [16000, 24000, 44100, 48000])
+@pytest.mark.parametrize("translation", [False, True])
+async def test_realtime_resamples_microphone_before_finishing(
+    monkeypatch: pytest.MonkeyPatch, rate: int, translation: bool
+) -> None:
+    import numpy as np
+
+    time = np.arange(rate // 5) / rate
+    signal = 10000 * np.sin(2 * np.pi * 1000 * time)
+    if rate == 48000:
+        signal += 9000 * np.sin(2 * np.pi * 16000 * time)
+    pcm = signal.astype(np.int16).tobytes()
+    source = chunks(b"", *(pcm[i : i + 754] for i in range(0, len(pcm), 754)))
+    microphone = FiniteMicrophone(rate, source)
+    connection = FakeConnection(wait_until_closed=True)
+    install_connection(monkeypatch, connection)
+    if translation:
+        session = Translator(
+            TranslationConfig(target_language="fr"),
+            audio_input=microphone,
+            provider=DummyProvider(),
+        )
+        append_type = "session.input_audio_buffer.append"
+        finished = ["session.close"]
+    else:
+        session = Transcriber(audio_input=microphone, provider=DummyProvider())
+        append_type = "input_audio_buffer.append"
+        finished = ["input_audio_buffer.commit", "input_audio_buffer.clear"]
+    stream = session.stream()
+    try:
+        assert isinstance(await anext(stream), events.SessionConnected)
+        assert session._sender_task is not None
+        await asyncio.wait_for(session._sender_task, 5)
+        assert [msg["type"] for msg in connection.sent[-len(finished) :]] == finished
+        audio_events = connection.sent[1 : -len(finished)]
+        assert len(audio_events) > 1
+        assert all(msg["type"] == append_type and msg["audio"] for msg in audio_events)
+        audio = b"".join(base64.b64decode(msg["audio"]) for msg in audio_events)
+        if rate == 24000:
+            assert audio == pcm
+        output = np.frombuffer(audio, dtype="<i2")
+        assert len(output) == 4800
+        spectrum = abs(np.fft.rfft(output))
+        assert np.argmax(spectrum) == 200  # 1 kHz over a 200 ms input.
+        if rate == 48000:
+            assert spectrum[1600] < spectrum[200] / 100
+    finally:
+        await session.stop()
+
+
+async def test_manual_realtime_flush_sends_buffered_samples_before_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ready = asyncio.Event()
+    release = asyncio.Event()
+
+    async def source() -> AsyncIterator[bytes]:
+        yield b"\x10\x00" * 160
+        ready.set()
+        await release.wait()
+        yield b"\x10\x00" * 160
+
+    connection = FakeConnection(wait_until_closed=True)
+    install_connection(monkeypatch, connection)
+    session = Transcriber(
+        audio_input=FiniteMicrophone(16000, source()), provider=DummyProvider()
+    )
+    stream = session.stream()
+    try:
+        assert isinstance(await anext(stream), events.SessionConnected)
+        async with asyncio.timeout(5):
+            await ready.wait()
+            await session.flush()
+            manual_commit = len(connection.sent) - 1
+            assert connection.sent[manual_commit]["type"] == "input_audio_buffer.commit"
+            before_commit = connection.sent[1:manual_commit]
+            assert (
+                sum(len(base64.b64decode(msg["audio"])) for msg in before_commit) == 480
+            )
+            release.set()
+            assert session._sender_task is not None
+            await session._sender_task
+            assert connection.sent[-2]["type"] == "input_audio_buffer.commit"
+            after_commit = connection.sent[manual_commit + 1 : -2]
+            assert (
+                sum(len(base64.b64decode(msg["audio"])) for msg in after_commit) == 480
+            )
+    finally:
+        await stream.aclose()
+
+
+async def test_microphone_resampling_explains_missing_audio_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "soxr", None)
+    provider = DummyProvider()
+    session = Transcriber(
+        audio_input=MicrophoneInput(sample_rate=48000), provider=provider
+    )
+    with pytest.raises(ImportError, match=r"vocalbin\[audio\]"):
+        await anext(session.stream())
+    assert provider.calls == []
 
 
 async def test_sender_error_while_consumer_is_paused(monkeypatch: pytest.MonkeyPatch):
