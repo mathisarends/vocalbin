@@ -5,6 +5,7 @@ import threading
 from collections.abc import AsyncIterable, AsyncIterator
 from typing import Any
 
+from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE
 from vocalbin.openai.realtime.ports import AudioInput
 
 
@@ -34,7 +35,7 @@ class MicrophoneInput(AudioInput):
     def __init__(
         self,
         device_index: int | None = None,
-        sample_rate: int = 24000,
+        sample_rate: int = PCM_SAMPLE_RATE,
         chunk_size: int | None = None,
         *,
         chunk_duration_ms: float | None = None,

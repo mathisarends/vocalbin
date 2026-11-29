@@ -98,7 +98,9 @@ from vocalbin import RESET
 response = await speech_to_text.transcribe(audio_bytes, language=RESET)
 ```
 
-OpenAI transcription reads path inputs into memory on a worker thread before uploading. Allow for the full file size per concurrent path upload.
+OpenAI transcription streams path inputs in bounded chunks, with file reads on
+a worker thread. Retries rewind the file and upload it again. Keep the source
+file unchanged until the request completes.
 
 ## Text to speech
 
@@ -435,9 +437,12 @@ when the device and application can keep up. Shorter batches increase scheduling
 and network-message overhead; measure end-to-end latency with the actual device.
 `chunk_duration_ms` and `chunk_size` are mutually exclusive. The read-only
 `sample_rate`, `chunk_size`, and `chunk_duration_ms` properties describe the
-resolved settings, including rounding to whole samples. Realtime sessions require
-a 24 kHz microphone. `overflow_count` counts reads with driver-reported sample
-loss over the lifetime of the microphone input.
+resolved capture settings, including rounding to whole samples. If your device
+runs at a different rate, pass it explicitly, for example
+`MicrophoneInput(sample_rate=48_000, chunk_duration_ms=40)`. Both realtime
+services convert the microphone signal to 24 kHz before sending it. Custom
+audio sources should provide 24 kHz mono PCM16. `overflow_count` counts reads
+with driver-reported sample loss over the lifetime of the microphone input.
 
 With semantic VAD enabled, OpenAI automatically detects completed turns and
 commits their transcription buffers. Leave `turn_detection` as `None` and call

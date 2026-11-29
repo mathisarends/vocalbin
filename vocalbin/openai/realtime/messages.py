@@ -21,6 +21,7 @@ from vocalbin.openai.realtime.events import (
     TranslationTranscriptDelta,
 )
 from vocalbin.openai.realtime.models import (
+    PCM_SAMPLE_RATE,
     NoiseReduction,
     SemanticVadConfig,
     TranscriptionConfig,
@@ -57,7 +58,7 @@ class RealtimeClientMessage(BaseModel):
 
 class RealtimePcmFormat(RealtimeClientMessage):
     type: Literal[RealtimeMessageType.PCM_AUDIO] = RealtimeMessageType.PCM_AUDIO
-    rate: Literal[24000] = 24000
+    rate: Literal[24000] = PCM_SAMPLE_RATE
 
 
 class RealtimeNoiseReductionConfig(RealtimeClientMessage):

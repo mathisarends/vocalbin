@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- OpenAI transcription uploads files in bounded chunks with asynchronous file
+  reads and supports retrying partially uploaded files.
+- OpenAI Realtime resamples microphone audio to 24 kHz for transcription and
+  translation and sends buffered samples before committing the input.
+
 ## [0.8.0] - 2026-10-29
 
 ### Added
