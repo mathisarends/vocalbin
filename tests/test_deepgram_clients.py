@@ -253,7 +253,12 @@ async def test_deepgram_tts_stream_stops_when_the_socket_closes() -> None:
     connection = FakeConnection([b"audio"])
     service = TextToSpeech(client=cast(Any, FakeClient(connection)))
 
-    assert await collect(service.stream("Hallo")) == [b"audio"]
+    await service.connect()
+    stream = service.stream("Hallo")
+    assert await anext(stream) == b"audio"
+    with pytest.raises(TextToSpeechError, match="before synthesis was confirmed"):
+        await anext(stream)
+    assert connection.closed
 
 
 async def test_deepgram_tts_stream_raises_typed_provider_error() -> None:
@@ -316,8 +321,7 @@ async def test_deepgram_tts_stream_waits_for_audio_after_sending_text() -> None:
     class SlowConnection(FakeConnection):
         async def __aiter__(self) -> AsyncIterator[Any]:
             await asyncio.sleep(0.01)
-            if False:
-                yield
+            yield ControlMessage(type="Flushed")
 
     connection = SlowConnection([])
     service = TextToSpeech(client=cast(Any, FakeClient(connection)))
@@ -326,14 +330,19 @@ async def test_deepgram_tts_stream_waits_for_audio_after_sending_text() -> None:
 
 
 async def test_deepgram_tts_stream_receives_while_text_is_still_sending() -> None:
+    release = asyncio.Event()
+
     async def slow_text() -> AsyncIterator[str]:
-        await asyncio.sleep(0.01)
         yield "Hallo"
+        await release.wait()
 
-    connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
+    connection = FlushingConnection()
     service = TextToSpeech(client=cast(Any, FakeClient(connection)))
-
-    assert await collect(service.stream_incremental(slow_text())) == [b"audio"]
+    stream = service.stream_incremental(slow_text(), flush_on="first_chunk")
+    async with asyncio.timeout(2):
+        assert await anext(stream) == b"Hallo"
+        release.set()
+        assert await anext(stream, None) is None
 
 
 async def test_deepgram_tts_consumer_can_stop_early() -> None:
@@ -807,3 +816,29 @@ async def test_deepgram_flushes_respect_the_rolling_provider_limit(
     assert result == [b"phrase"] * 21
     assert waits == [60.0]
     assert len(connection.controls) == 21
+
+
+async def test_deepgram_default_streams_use_independent_sockets() -> None:
+    client = FakeClient()
+    connections: list[FlushingConnection] = []
+
+    def connect(**params: Any) -> FakeManager:
+        connection = FlushingConnection()
+        connections.append(connection)
+        return FakeManager(connection)
+
+    client.v1.connect = connect
+    service = TextToSpeech(client=cast(Any, client))
+    first = service.stream("first")
+    try:
+        assert await anext(first) == b"first"
+        async with asyncio.timeout(2):
+            assert await collect(service.stream("second")) == [b"second"]
+        assert connections[1].closed
+        assert not connections[0].closed
+        await service.aclose()
+        assert connections[0].closed
+        with pytest.raises(RuntimeError, match="closed"):
+            await anext(service.stream("third"))
+    finally:
+        await first.aclose()

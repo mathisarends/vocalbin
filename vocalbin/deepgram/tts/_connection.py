@@ -4,7 +4,7 @@ import asyncio
 from asyncio import sleep
 from collections import deque
 from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -52,6 +52,7 @@ class _StreamingConnection:
         self._stream_lock = asyncio.Lock()
         self._lifecycle_lock = asyncio.Lock()
         self._reuse = False
+        self._temporary: set[AsyncExitStack] = set()
         self._flush_limiter = _FlushLimiter()
         self._closed = False
 
@@ -62,20 +63,36 @@ class _StreamingConnection:
 
     @asynccontextmanager
     async def acquire(self, params: dict[str, str]) -> AsyncIterator[_Lease]:
+        if not self._reuse:
+            async with AsyncExitStack() as socket:
+                async with self._lifecycle_lock:
+                    self._check_open()
+                    manager = self._client.speak.v1.connect(**params)
+                    connection = await socket.enter_async_context(manager)
+                    self._temporary.add(socket)
+                try:
+                    yield _Lease(connection, self._flush_limiter)
+                finally:
+                    self._temporary.remove(socket)
+            return
+
         # Speak v1 has no context IDs, so one socket carries one request at a time.
         async with self._stream_lock:
             lease = _Lease(await self._get(params), self._flush_limiter)
             try:
                 yield lease
             finally:
-                if not self._reuse or not lease.complete:
+                if not lease.complete:
                     async with self._lifecycle_lock:
                         await self._disconnect()
 
+    def _check_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("TextToSpeech has been closed.")
+
     async def _get(self, params: dict[str, str]) -> AsyncV1SocketClient:
         async with self._lifecycle_lock:
-            if self._closed:
-                raise RuntimeError("TextToSpeech has been closed.")
+            self._check_open()
             if self._connection is None or params != self._params:
                 await self._disconnect()
                 manager = self._client.speak.v1.connect(**params)
@@ -96,4 +113,7 @@ class _StreamingConnection:
     async def aclose(self) -> None:
         async with self._lifecycle_lock:
             self._closed = True
-            await self._disconnect()
+            async with AsyncExitStack() as cleanup:
+                for socket in self._temporary:
+                    cleanup.push_async_callback(socket.aclose)
+                await self._disconnect()

@@ -147,6 +147,13 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         provider: ports.Provider,
         model: str,
     ) -> None:
+        if (
+            isinstance(audio_input, MicrophoneInput)
+            and audio_input.sample_rate != 24000
+        ):
+            raise ValueError("OpenAI realtime microphone input requires 24000 Hz PCM.")
+        self._startup_task: asyncio.Task[None] | None = None
+        self._stop_lock = asyncio.Lock()
         self._spec: RealtimeSessionSpec[EventT] = spec
         self._session_update = session_update
         self._audio_input = audio_input
@@ -178,31 +185,51 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         return self._stream_events()
 
     async def stop(self) -> None:
-        if self._stop_called:
-            return
-        self._stop_called = True
-        try:
-            await self._audio_input.stop()
-        finally:
+        async with self._stop_lock:
+            if self._stop_called:
+                return
+            self._stop_called = True
             try:
-                if self._sender_task is not None and not self._sender_task.done():
-                    self._sender_task.cancel()
+                if self._startup_task is not None and not self._startup_task.done():
+                    self._startup_task.cancel()
                     with suppress(asyncio.CancelledError):
-                        await self._sender_task
+                        await self._startup_task
+                await self._audio_input.stop()
             finally:
-                self._sender_task = None
-                await self._connection.close()
+                try:
+                    if self._sender_task is not None and not self._sender_task.done():
+                        self._sender_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await self._sender_task
+                finally:
+                    self._sender_task = None
+                    await self._connection.close()
+
+    async def _start(self) -> None:
+        await self._connection.connect()
+        await self._connection.send(self._session_update)
+        await self._audio_input.start()
+        self._session_started = True
 
     async def _stream_events(self) -> AsyncIterator[EventT]:
+        if self._stop_called:
+            return
         try:
-            await self._connection.connect()
-            await self._connection.send(self._session_update)
-            self._session_started = True
-            await self._audio_input.start()
+            self._startup_task = asyncio.create_task(self._start())
+            try:
+                await self._startup_task
+            except asyncio.CancelledError:
+                if self._stop_called:
+                    return
+                raise
+            if self._stop_called:
+                return
             self._sender_task = asyncio.create_task(self._send_audio())
             yield cast(EventT, SessionConnected())
             if self._stop_called:
                 return
+            if self._sender_error is not None:
+                raise self._sender_error
             async for payload in self._connection.events():
                 event = self._parse_event(payload)
                 if event is not None:

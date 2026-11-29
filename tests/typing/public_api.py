@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterable, AsyncIterator
+from contextlib import aclosing
 from typing import assert_type
 
 from vocalbin import (
@@ -6,6 +7,8 @@ from vocalbin import (
     AsyncClosable,
     Connectable,
     IncrementalTextToSpeech,
+    StreamingSpeechToText,
+    StreamingTextToSpeech,
     cartesia,
     deepgram,
     openai,
@@ -90,3 +93,18 @@ async def deepgram_flush_calls(
         "Hello", config=deepgram.TextToSpeechConfig(), flush_on="end"
     ):
         assert_type(chunk, bytes)
+
+
+async def close_port_streams(
+    tts: StreamingTextToSpeech[object, bytes],
+    incremental: IncrementalTextToSpeech[object, bytes],
+    stt: StreamingSpeechToText[object, str],
+    text: AsyncIterable[str],
+    audio: AsyncIterable[bytes],
+) -> None:
+    async with (
+        aclosing(tts.stream("hello")),
+        aclosing(incremental.stream_incremental(text)),
+        aclosing(stt.stream(audio)),
+    ):
+        pass

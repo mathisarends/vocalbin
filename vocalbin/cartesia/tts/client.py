@@ -307,6 +307,10 @@ class TextToSpeech(
             max_buffer_delay_ms=resolved_config.max_buffer_delay_ms,
             **params,
         )
+        # Cartesia 3.x routes messages to per-context queues, but a socket close
+        # only stops its listener. The receive iterator has no disconnect signal.
+        socket = connection._connection
+        disconnected = asyncio.create_task(socket.wait_closed())
         sender = asyncio.create_task(self._send_text(context, text))
         responses = context.receive().__aiter__()
         receiver = asyncio.ensure_future(anext(responses))
@@ -315,7 +319,7 @@ class TextToSpeech(
 
         try:
             while True:
-                pending: set[asyncio.Future[Any]] = {receiver}
+                pending: set[asyncio.Future[Any]] = {receiver, disconnected}
                 if sender_pending:
                     pending.add(sender)
                 done, _ = await asyncio.wait(
@@ -327,31 +331,42 @@ class TextToSpeech(
                     sender.result()
 
                 if receiver not in done:
+                    if disconnected in done:
+                        raise TextToSpeechError("Cartesia TTS websocket disconnected.")
                     continue
                 try:
                     event = receiver.result()
                 except StopAsyncIteration:
-                    break
+                    raise TextToSpeechError(
+                        "Cartesia TTS stream ended without a terminal response."
+                    ) from None
 
-                if event.type == "chunk" and event.audio:
-                    yield event.audio
-                elif event.type == "error":
+                if event.type == "chunk":
+                    if audio := event.audio:
+                        yield audio
+                elif event.type in ("done", "error"):
                     terminal_event = True
+                    # The SDK unregisters this context after its terminal yield.
+                    await anext(responses, None)
+                    if event.type == "done":
+                        break
                     message = event.message or event.title or "Cartesia TTS failed"
                     raise TextToSpeechError(
                         message,
                         error_code=event.error_code,
                         status_code=event.status_code,
                     )
-                elif event.type == "done":
-                    terminal_event = True
-                    break
 
                 receiver = asyncio.ensure_future(anext(responses))
         finally:
             await _stop_task(receiver)
             await _stop_task(sender)
-            if not terminal_event:
+            await _stop_task(disconnected)
+            if socket.state.name != "OPEN":
+                async with self._connection_lock:
+                    if self._connection is connection:
+                        await self._disconnect()
+            elif not terminal_event:
                 await context.cancel()
 
     async def _send_text(
@@ -376,21 +391,29 @@ class TextToSpeech(
         async with self._connection_lock:
             if self._closed:
                 raise RuntimeError("TextToSpeech has been closed.")
+            if (
+                self._connection is not None
+                and self._connection._connection.state.name != "OPEN"
+            ):
+                await self._disconnect()
             if self._connection is None:
                 manager = self.client.tts.websocket_connect()
                 self._connection = await manager.__aenter__()
                 self._connection_manager = manager
             return self._connection
 
+    async def _disconnect(self) -> None:
+        manager = self._connection_manager
+        self._connection = None
+        self._connection_manager = None
+        if manager is not None:
+            await manager.__aexit__(None, None, None)
+
     async def aclose(self) -> None:
         try:
             async with self._connection_lock:
                 self._closed = True
-                manager = self._connection_manager
-                self._connection = None
-                self._connection_manager = None
-                if manager is not None:
-                    await manager.__aexit__(None, None, None)
+                await self._disconnect()
         finally:
             if self._owns_client:
                 await self.client.close()

@@ -54,10 +54,15 @@ class MicrophoneInput(AudioInput):
         self._device_index = device_index
         self._sample_rate = sample_rate
         self._chunk_size = chunk_size
+        self._overflow_count = 0
         self._stream: Any | None = None
         self._active = False
         self._read_complete = threading.Event()
         self._read_complete.set()
+
+    @property
+    def overflow_count(self) -> int:
+        return self._overflow_count
 
     @property
     def sample_rate(self) -> int:
@@ -102,7 +107,9 @@ class MicrophoneInput(AudioInput):
         try:
             if not self._active or self._stream is None:
                 return None
-            data, _overflowed = self._stream.read(self._chunk_size)
+            data, overflowed = self._stream.read(self._chunk_size)
+            if overflowed:
+                self._overflow_count += 1
             return bytes(data)
         finally:
             self._read_complete.set()

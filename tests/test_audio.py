@@ -83,6 +83,10 @@ async def test_microphone_input_streams_and_closes_device(
     await microphone.start()
     iterator = microphone.stream_chunks()
     assert await anext(iterator) == b"pcm"
+    assert microphone.overflow_count == 0
+    monkeypatch.setattr(streams[0], "read", lambda size: (b"remaining", True))
+    assert await anext(iterator) == b"remaining"
+    assert microphone.overflow_count == 1
     assert microphone.is_active is True
     assert streams[0].kwargs == {
         "samplerate": 24000,

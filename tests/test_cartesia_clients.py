@@ -1,5 +1,6 @@
 import asyncio
 import builtins
+import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -32,6 +33,7 @@ class FakeContext:
         self.pushed: list[str] = []
         self.finished = False
         self.cancelled = False
+        self.receive_finished = False
 
     async def push(self, text: str) -> None:
         if self.push_error is not None:
@@ -45,6 +47,7 @@ class FakeContext:
         for event in self.events:
             await asyncio.sleep(0)
             yield event
+        self.receive_finished = True
 
     async def cancel(self) -> None:
         self.cancelled = True
@@ -52,6 +55,10 @@ class FakeContext:
 
 class FakeConnection:
     def __init__(self, contexts: list[FakeContext]) -> None:
+        self.closed = asyncio.Event()
+        self._connection = SimpleNamespace(
+            wait_closed=self.closed.wait, state=SimpleNamespace(name="OPEN")
+        )
         self.contexts = contexts
         self.calls: list[dict[str, Any]] = []
 
@@ -271,6 +278,7 @@ async def test_cartesia_stream_yields_audio_and_reuses_websocket() -> None:
 
     assert first.pushed == ["Hallo"]
     assert first.finished
+    assert first.receive_finished and second.receive_finished
     assert fake_client.tts.websocket_calls == 1
     assert fake_client.connection.calls[0]["timeout"] == 3
     assert fake_client.connection.calls[0]["max_buffer_delay_ms"] == 100
@@ -311,6 +319,7 @@ async def test_cartesia_stream_raises_typed_provider_error() -> None:
 
     assert error.value.error_code == "model_not_found"
     assert error.value.status_code == 400
+    assert context.receive_finished
     assert not context.cancelled
 
 
@@ -372,7 +381,8 @@ async def test_cartesia_stream_cancels_when_response_ends_without_done() -> None
     service = TextToSpeech(client=cast(Any, FakeClient([context])))
     config = TextToSpeechConfig(voice_id="voice-id")
 
-    assert await collect(service.stream("Hallo", config=config)) == []
+    with pytest.raises(TextToSpeechError, match="without a terminal response"):
+        await collect(service.stream("Hallo", config=config))
     assert context.cancelled
 
 
@@ -561,3 +571,109 @@ async def test_cartesia_close_during_connect_releases_the_late_socket() -> None:
     release.set()
     await asyncio.gather(opening, closing)
     assert client.tts.manager.exited == 1
+
+
+async def test_cartesia_disconnect_wakes_readers_and_reopens_socket() -> None:
+    class Hanging(FakeContext):
+        async def receive(self) -> AsyncIterator[Any]:
+            await asyncio.Event().wait()
+            yield
+
+    client = FakeClient([Hanging([]), Hanging([])])
+    service = TextToSpeech(client=cast(Any, client), voice_id="test")
+    tasks = [asyncio.create_task(collect(service.stream("hello"))) for _ in range(2)]
+    async with asyncio.timeout(2):
+        while client.connection.contexts:
+            await asyncio.sleep(0)
+        client.connection._connection.state.name = "CLOSED"
+        client.connection.closed.set()
+        for task in tasks:
+            with pytest.raises(TextToSpeechError, match="disconnected"):
+                await task
+        replacement = FakeClient([FakeContext([event("done")])])
+        client.tts = replacement.tts
+        assert await collect(service.stream("again")) == []
+    await service.aclose()
+
+
+async def test_cartesia_audio_property_read_once() -> None:
+    class Chunk:
+        type = "chunk"
+        reads = 0
+
+        @property
+        def audio(self) -> bytes:
+            self.reads += 1
+            return b"audio"
+
+    chunk = Chunk()
+    ctx = FakeContext([chunk, event("done")])
+    async with TextToSpeech(client=cast(Any, FakeClient([ctx])), voice_id="v") as tts:
+        assert await collect(tts.stream("hello")) == [b"audio"]
+        assert chunk.reads == 1
+
+
+async def test_cartesia_sdk_context_cleanup_and_disconnect_on_local_wire() -> None:
+    cartesia = pytest.importorskip("cartesia")
+    websockets = pytest.importorskip("websockets.asyncio.server")
+
+    async def serve(socket: Any) -> None:
+        action = ""
+        async for frame in socket:
+            request = json.loads(frame)
+            if request["continue"]:
+                action = request["transcript"]
+                continue
+            if action == "drop":
+                await socket.close()
+                return
+            response = {
+                "context_id": request["context_id"],
+                "done": True,
+                "status_code": 400 if action == "error" else 200,
+                "type": "error" if action == "error" else "done",
+                "message": "invalid voice",
+            }
+            if action == "finish":
+                chunk = dict(response, type="chunk", done=False, data="YQ==")
+                await socket.send(json.dumps(chunk))
+            await socket.send(json.dumps(response))
+            if action == "finish":
+                await socket.close()
+                return
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with (
+            cartesia.AsyncCartesia(
+                api_key="local", websocket_base_url=f"ws://127.0.0.1:{port}"
+            ) as client,
+            TextToSpeech(client=client, voice_id="test") as service,
+            asyncio.timeout(10),
+        ):
+            connection = await service._get_connection()
+            for _ in range(20):
+                await collect(service.stream("hello"))
+            with pytest.raises(TextToSpeechError, match="invalid voice"):
+                await collect(service.stream("error"))
+            assert connection._context_queues == {}
+            with pytest.raises(TextToSpeechError, match="disconnected"):
+                await collect(service.stream("drop"))
+            assert await collect(service.stream("again")) == []
+            connection = await service._get_connection()
+            stream = service.stream("finish", timeout=2)
+            assert await anext(stream) == b"a"
+            await connection._connection.wait_closed()
+            assert await anext(stream, None) is None
+
+
+async def test_cartesia_replaces_socket_closed_between_requests() -> None:
+    client = FakeClient()
+    service = TextToSpeech(client=cast(Any, client), voice_id="test")
+    await service.connect()
+    client.connection._connection.state.name = "CLOSED"
+    previous = client.tts.manager
+    client.tts = FakeClient([FakeContext([event("done")])]).tts
+    await collect(service.stream("hello"))
+    assert previous.exited == 1
+    await service.aclose()
