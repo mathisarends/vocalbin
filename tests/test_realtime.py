@@ -841,3 +841,76 @@ async def test_realtime_cleanup_closes_socket_when_audio_stop_fails(
     assert connection.closed
     assert sender.done()
     await stream.aclose()
+
+
+async def test_stop_before_first_iteration_skips_startup() -> None:
+    source = BlockingAudioInput()
+    session = Transcriber(audio_input=source, provider=DummyProvider())
+    stream = session.stream()
+    await session.stop()
+    assert await anext(stream, None) is None
+    assert not source.started
+    assert not session._connection.is_connected
+
+
+async def test_stop_interrupts_realtime_handshake(monkeypatch: pytest.MonkeyPatch):
+    started = asyncio.Event()
+
+    async def connect(*args: Any) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(realtime_module, "_connect_websocket", connect)
+    source = BlockingAudioInput()
+    session = Transcriber(audio_input=source, provider=DummyProvider())
+    reading = asyncio.create_task(anext(session.stream(), None))
+    async with asyncio.timeout(2):
+        await started.wait()
+        await session.stop()
+        assert await reading is None
+    assert not source.started
+
+
+def test_realtime_requires_a_24khz_microphone() -> None:
+    with pytest.raises(ValueError, match="24000 Hz"):
+        Transcriber(audio_input=MicrophoneInput(sample_rate=16000), api_key="test")
+
+
+async def test_sender_error_while_consumer_is_paused(monkeypatch: pytest.MonkeyPatch):
+    error = OSError("audio device disconnected")
+
+    async def broken() -> AsyncIterator[bytes]:
+        raise error
+        yield b""
+
+    connection = FakeConnection()
+    install_connection(monkeypatch, connection)
+    session = Transcriber(
+        audio_input=AudioStreamInput(broken()), provider=DummyProvider()
+    )
+    stream = session.stream()
+    await anext(stream)
+    await connection._closed.wait()
+    with pytest.raises(OSError) as raised:
+        await anext(stream)
+    assert raised.value is error
+
+
+async def test_stop_as_microphone_finishes_startup(monkeypatch: pytest.MonkeyPatch):
+    source = BlockingAudioInput()
+    connection = FakeConnection()
+    install_connection(monkeypatch, connection)
+    session = Transcriber(audio_input=source, provider=DummyProvider())
+    stopping: asyncio.Task[None] | None = None
+
+    async def start() -> None:
+        nonlocal stopping
+        source.started = True
+        stopping = asyncio.create_task(session.stop())
+
+    monkeypatch.setattr(source, "start", start)
+    assert await anext(session.stream(), None) is None
+    assert stopping is not None
+    await stopping
+    assert connection.closed
+    assert not source.started

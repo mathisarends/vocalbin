@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -76,7 +77,17 @@ async def test_transcribe_text_format_preserves_string_response() -> None:
     assert response.raw == "plain transcript"
 
 
-async def test_transcribe_reads_audio_from_path(tmp_path: Path) -> None:
+async def test_transcribe_reads_audio_from_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop_thread = threading.get_ident()
+    read_bytes = Path.read_bytes
+
+    def read_off_loop(path: Path) -> bytes:
+        assert threading.get_ident() != loop_thread
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_off_loop)
     audio_path = tmp_path / "speech.wav"
     audio_path.write_bytes(b"wave")
     fake_client = FakeClient(transcription=Transcription(text="Hallo Datei"))
@@ -85,9 +96,7 @@ async def test_transcribe_reads_audio_from_path(tmp_path: Path) -> None:
     response = await service.transcribe(audio_path)
 
     assert response.text == "Hallo Datei"
-    audio_file = fake_client.transcriptions.calls[0]["file"]
-    assert audio_file.name == str(audio_path)
-    assert audio_file.closed
+    assert fake_client.transcriptions.calls[0]["file"] == ("speech.wav", b"wave")
 
 
 async def test_transcribe_accepts_config_and_constructor_defaults() -> None:
@@ -342,3 +351,20 @@ async def test_transcribe_can_reset_language_and_list_options() -> None:
     await service.transcribe(b"audio", language=RESET, include=RESET)
     assert "language" not in client.transcriptions.calls[-1]
     assert "include" not in client.transcriptions.calls[-1]
+
+
+async def test_openai_path_upload_keeps_filename_and_bytes(tmp_path: Path) -> None:
+    import httpx
+
+    audio = bytes(range(256)) * 512
+    path = tmp_path / "recording.wav"
+    path.write_bytes(audio)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert b'filename="recording.wav"' in request.content
+        assert audio in request.content
+        return httpx.Response(200, json={"text": "hello"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = AsyncOpenAI(api_key="local", http_client=http)
+        assert (await SpeechToText(client=client).transcribe(path)).text == "hello"

@@ -24,22 +24,20 @@ load_dotenv()
 OUTPUT_DIR = Path(__file__).parent.parent / "output"
 
 
-async def generate(text: str) -> None:
-    async with TextToSpeech() as tts:
-        response = await tts.generate(text)
+async def generate(tts: TextToSpeech, text: str) -> None:
+    response = await tts.generate(text)
 
     path = _save(response.audio, "piper_generate.pcm")
     print(f"generate: {len(response.audio)} bytes at {response.sample_rate} Hz")
     print(f"-> {path}")
 
 
-async def stream() -> None:
+async def stream(tts: TextToSpeech) -> None:
     audio = bytearray()
-    async with TextToSpeech() as tts:
-        async for chunk in tts.stream(
-            "Dieser vollständige Text wird als Audiostream übertragen."
-        ):
-            audio.extend(chunk)
+    async for chunk in tts.stream(
+        "Dieser vollständige Text wird als Audiostream übertragen."
+    ):
+        audio.extend(chunk)
 
     path = _save(audio, "piper_stream.pcm")
     print(f"stream: {len(audio)} bytes -> {path}")
@@ -54,8 +52,9 @@ def _save(audio: bytes | bytearray, name: str) -> Path:
 
 async def main() -> None:
     text = sys.argv[1] if len(sys.argv) > 1 else "Hallo aus vocalbin mit Piper!"
-    await generate(text)
-    await stream()
+    async with await asyncio.to_thread(TextToSpeech) as tts:
+        await generate(tts, text)
+        await stream(tts)
 
 
 if __name__ == "__main__":

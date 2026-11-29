@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterable
 from enum import Enum
 from types import TracebackType
 from typing import Any, Self
@@ -49,7 +49,7 @@ class StreamingSpeechToText[ConfigT, EventT](ABC):
         audio: AsyncIterable[bytes],
         *,
         config: ConfigT | None = None,
-    ) -> AsyncIterator[EventT]: ...
+    ) -> AsyncGenerator[EventT]: ...
 
 
 class TextToSpeech[ConfigT, ResponseT](ABC):
@@ -63,14 +63,14 @@ class StreamingTextToSpeech[ConfigT, EventT](ABC):
     @abstractmethod
     def stream(
         self, text: str, *, config: ConfigT | None = None
-    ) -> AsyncIterator[EventT]: ...
+    ) -> AsyncGenerator[EventT]: ...
 
 
 class IncrementalTextToSpeech[ConfigT, EventT](StreamingTextToSpeech[ConfigT, EventT]):
     @abstractmethod
     def stream_incremental(
         self, text: AsyncIterable[str], *, config: ConfigT | None = None
-    ) -> AsyncIterator[EventT]: ...
+    ) -> AsyncGenerator[EventT]: ...
 
 
 def resolve_config[ConfigT](

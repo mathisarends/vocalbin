@@ -98,6 +98,8 @@ from vocalbin import RESET
 response = await speech_to_text.transcribe(audio_bytes, language=RESET)
 ```
 
+OpenAI transcription reads path inputs into memory on a worker thread before uploading. Allow for the full file size per concurrent path upload.
+
 ## Text to speech
 
 ```python
@@ -129,7 +131,9 @@ the complete response. Use `aclosing` when playback may stop early:
 from contextlib import aclosing
 
 async with TextToSpeech() as tts:
-    async with aclosing(tts.stream("Hallo!", response_format=TextToSpeechFormat.PCM)) as audio:
+    async with aclosing(
+        tts.stream("Hallo!", response_format=TextToSpeechFormat.PCM)
+    ) as audio:
         async for chunk in audio:
             await send_to_player(chunk)
 ```
@@ -177,9 +181,7 @@ from collections.abc import AsyncIterator
 from vocalbin.cartesia import TextToSpeech
 
 
-async def stream_incremental(
-    voice_id: str, text_chunks: AsyncIterator[str]
-) -> bytes:
+async def stream_incremental(voice_id: str, text_chunks: AsyncIterator[str]) -> bytes:
     audio = bytearray()
 
     async with TextToSpeech() as text_to_speech:
@@ -357,11 +359,13 @@ text-to-speech engine, grouped under `vocalbin.piper`. Install it with
 `PIPER_MODEL_PATH` (and optionally `PIPER_CONFIG_PATH`) at it:
 
 ```python
+import asyncio
+
 from vocalbin.piper import TextToSpeech
 
 
 async def generate() -> bytes:
-    async with TextToSpeech() as text_to_speech:
+    async with await asyncio.to_thread(TextToSpeech) as text_to_speech:
         response = await text_to_speech.generate("Hallo aus vocalbin mit Piper!")
     return response.audio
 ```
@@ -374,7 +378,7 @@ Piper synthesizes it, off the event loop:
 ```python
 async def stream() -> bytes:
     audio = bytearray()
-    async with TextToSpeech() as text_to_speech:
+    async with await asyncio.to_thread(TextToSpeech) as text_to_speech:
         async for chunk in text_to_speech.stream("Dieser Text wird gestreamt."):
             audio.extend(chunk)
     return bytes(audio)
@@ -385,6 +389,9 @@ The synthesis thread waits when this buffer is full; closing or cancelling the
 stream wakes the thread and releases queued audio. A chunk already being
 synthesized must finish before teardown completes.
 
+Loading a voice from disk is synchronous. The examples above move construction
+to a worker thread. For a long-lived application, construct the service once at
+startup and reuse it for subsequent requests.
 Pass an existing `PiperVoice` via `voice=` to reuse an already-loaded model
 across requests instead of loading it from `model_path`/credentials each time.
 
@@ -416,7 +423,8 @@ async def transcribe_live() -> None:
 
 `TranscriberBuilder` and `TranslatorBuilder` are
 standalone objects. Their `build()` methods return the corresponding realtime
-service, and both builders can be initialized from an existing config.
+service. To use an existing config, pass it directly to `Transcriber(config)`
+or `Translator(config)`.
 
 The default `MicrophoneInput` sends raw 24 kHz mono PCM16 chunks. Pass an
 `ports.AudioInput` implementation or wrap an async byte source with `AudioStreamInput`
@@ -427,7 +435,9 @@ when the device and application can keep up. Shorter batches increase scheduling
 and network-message overhead; measure end-to-end latency with the actual device.
 `chunk_duration_ms` and `chunk_size` are mutually exclusive. The read-only
 `sample_rate`, `chunk_size`, and `chunk_duration_ms` properties describe the
-resolved settings, including rounding to whole samples.
+resolved settings, including rounding to whole samples. Realtime sessions require
+a 24 kHz microphone. `overflow_count` counts reads with driver-reported sample
+loss over the lifetime of the microphone input.
 
 With semantic VAD enabled, OpenAI automatically detects completed turns and
 commits their transcription buffers. Leave `turn_detection` as `None` and call
@@ -530,10 +540,9 @@ With a valid `OPENAI_API_KEY` set:
 uv run python examples/openai/text_to_speech.py   # every TTS model, voice and format
 uv run python examples/openai/speech_to_text.py   # every STT model and response format
 uv run python examples/openai/round_trip.py       # generate -> transcribe, self-checking
-uv run python examples/openai/shared_client.py    # one AsyncOpenAI client for both services
-uv run python examples/openai/realtime/transcription.py
-uv run python examples/openai/realtime/semantic_vad.py
-uv run python examples/openai/realtime/translation.py
+uv run --extra audio python -m examples.openai.realtime.transcription
+uv run --extra audio python -m examples.openai.realtime.semantic_vad
+uv run --extra audio python -m examples.openai.realtime.translation
 ```
 
 Cartesia's request-response and WebSocket streaming calls are demonstrated in one

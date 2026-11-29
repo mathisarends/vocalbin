@@ -239,7 +239,9 @@ class TextToSpeech(
                     try:
                         message = receiver.result()
                     except StopAsyncIteration:
-                        break
+                        raise TextToSpeechError(
+                            "Deepgram closed the socket before synthesis was confirmed."
+                        ) from None
 
                     if isinstance(message, bytes):
                         yield message
