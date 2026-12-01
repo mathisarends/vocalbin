@@ -62,7 +62,7 @@ one flush in every mode. Set the policy on the handle or override it per
 is called.
 
 An earlier flush does not guarantee lower TTFA: complete phrases can already
-trigger audio before EOF. In the [first live measurements](benchmarks/2026-10-29-ttfa.md),
+trigger audio before EOF. In the [first live measurements](../benchmarks/2026-10-29-ttfa.md),
 `end` was faster than `first_chunk` for the tested phrase stream. Compare the
 policies with your actual input instead of assuming the early-flush mode wins.
 

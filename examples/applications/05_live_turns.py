@@ -2,7 +2,7 @@
 
 Run with a valid DEEPGRAM_API_KEY environment variable:
 
-    uv run --extra deepgram python examples/deepgram/round_trip.py
+    uv run --extra deepgram python -m examples.applications.05_live_turns
 """
 
 import asyncio

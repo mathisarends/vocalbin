@@ -2,7 +2,7 @@
 
 This doubles as a smoke test for a live OPENAI_API_KEY:
 
-    uv run python examples/openai/round_trip.py
+    uv run python -m examples.getting_started.02_round_trip
 
 It fails loudly if the transcript does not contain the key phrase, so it is a
 cheap end-to-end check that both endpoints are reachable and wired correctly.

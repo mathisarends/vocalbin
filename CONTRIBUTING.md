@@ -13,7 +13,7 @@ defines what this library does, what it deliberately does **not** do, and the
 guardrails for future changes.
 
 A change is in scope only if you can answer **yes** to the five questions listed
-under _"Leitlinie für zukünftige Pull Requests"_ in [`vision.md`](vision.md) — in
+under _"Guideline for pull requests"_ in [`vision.md`](vision.md) — in
 short:
 
 1. Does it directly support one of vocalbin's request-response or realtime OpenAI
@@ -33,6 +33,7 @@ separate package, not here.
 ```bash
 uv sync
 uv sync --extra audio
+uv run mypy
 uv run pytest
 ```
 
@@ -58,9 +59,11 @@ These follow [`AGENTS.md`](AGENTS.md):
 
 - Keep changes focused; split unrelated work into separate pull requests.
 - Add or update tests for any behavior, validation rule or capability change.
-- Update the [`README.md`](README.md) and the relevant script(s) in
-  [`examples/`](examples/) when you add or change a model, voice, format or
-  parameter.
+- Update the provider's page in [`docs/providers/`](docs/providers/) and the
+  relevant script(s) in [`examples/`](examples/) when you add or change a model,
+  voice, format or parameter. The [`README.md`](README.md) shows only the idea and
+  the core API; see
+  [development](docs/contributing/development.md#maintain-the-docs).
 - Make sure `uv run pytest` passes before submitting.
 
 A pull request that widens the project's scope only because the implementation is

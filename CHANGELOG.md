@@ -107,7 +107,7 @@ It is a breaking change; the table below maps the old calls to the new ones.
 - `MicrophoneInput(chunk_duration_ms=...)` configures audio batches by duration and
   exposes the effective sample rate, chunk size, and duration.
 - The package ships `py.typed` metadata and checks the public API with mypy.
-- A [latency guide](docs/latency.md), a cold/warm first-audio benchmark, and
+- A [latency guide](docs/guides/latency.md), a cold/warm first-audio benchmark, and
   [initial live measurements](docs/benchmarks/2026-10-29-ttfa.md) document streaming
   latency and connection reuse.
 
