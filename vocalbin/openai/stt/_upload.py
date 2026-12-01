@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-import httpx
+import httpx2
 from openai import AsyncOpenAI
 from openai.types.audio import (
     Transcription,
@@ -29,13 +29,32 @@ _RESPONSE_TYPES: dict[SpeechToTextFormat, type[_TranscriptionResult]] = {
 
 
 class _AsyncMultipart:
-    def __init__(self, stream: httpx.SyncByteStream) -> None:
+    def __init__(self, stream: httpx2.SyncByteStream) -> None:
         self._stream = stream
+        self.seek(0)
+
+    # The SDK requires file-like rewind methods to retry streamed request bodies.
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._offset
+
+    def seek(self, offset: int) -> int:
+        assert offset == 0, "The multipart body can only rewind to its start"
+        self._chunks = filter(None, self._stream)
+        self._offset = 0
+        return self._offset
+
+    async def read(self) -> bytes:
+        chunk = await asyncio.to_thread(next, self._chunks, b"")
+        self._offset += len(chunk)
+        return chunk
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        # Each SDK retry gets a fresh encoder iterator, which rewinds the file.
-        chunks = iter(self._stream)
-        while (chunk := await asyncio.to_thread(next, chunks, None)) is not None:
+        # Older SDK versions retry by iterating the body again without seeking.
+        self.seek(0)
+        while chunk := await self.read():
             yield chunk
 
 
@@ -60,7 +79,7 @@ async def transcribe_file(
         raise
     try:
         multipart = await asyncio.to_thread(
-            httpx.Request,
+            httpx2.Request,
             "POST",
             _TRANSCRIPTIONS_PATH,
             data=form,
@@ -72,7 +91,7 @@ async def transcribe_file(
         return await client.post(
             _TRANSCRIPTIONS_PATH,
             cast_to=_RESPONSE_TYPES[response_format],
-            content=_AsyncMultipart(cast(httpx.SyncByteStream, multipart.stream)),
+            content=_AsyncMultipart(cast(httpx2.SyncByteStream, multipart.stream)),
             options={
                 "headers": {
                     "Content-Type": multipart.headers["Content-Type"].replace(

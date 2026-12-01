@@ -679,9 +679,9 @@ async def test_cancelled_deepgram_file_open_closes_the_late_handle(
 
 
 async def test_deepgram_sdk_accepts_the_streamed_file_body(tmp_path: Path) -> None:
+    deepgram = pytest.importorskip("deepgram")
     import httpx
 
-    deepgram = pytest.importorskip("deepgram")
     data = b"audio" * 30000
     audio_path = tmp_path / "audio.wav"
     audio_path.write_bytes(data)
