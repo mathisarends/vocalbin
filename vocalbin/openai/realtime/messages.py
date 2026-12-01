@@ -216,6 +216,7 @@ class RealtimeTranscriptionAudioCommit(RealtimeInputFinished):
     type: Literal[RealtimeMessageType.TRANSCRIPTION_AUDIO_COMMIT] = (
         RealtimeMessageType.TRANSCRIPTION_AUDIO_COMMIT
     )
+    event_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RealtimeTranscriptionAudioClear(RealtimeClientMessage):

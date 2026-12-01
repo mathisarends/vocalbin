@@ -382,7 +382,7 @@ async def test_realtime_transcriber_streams_and_maps_events(
             "type": "input_audio_buffer.append",
             "audio": base64.b64encode(b"pcm").decode("ascii"),
         },
-        {"type": "input_audio_buffer.commit"},
+        {"type": "input_audio_buffer.commit", "event_id": "vocalbin-final-commit"},
         {"type": "input_audio_buffer.clear"},
     ]
     assert connection.closed is True
@@ -526,7 +526,7 @@ async def test_transcriber_flush_and_lifecycle_errors(
     with pytest.raises(RuntimeError, match="has closed"):
         await service.flush()
 
-    assert {"type": "input_audio_buffer.commit"} in connection.sent
+    assert [message["type"] for message in connection.sent] == ["session.update"]
     assert audio_input.stop_calls == 1
 
 
@@ -731,6 +731,91 @@ async def test_transcriber_waits_for_final_commit_after_an_earlier_completion(
         for event in received
         if isinstance(event, events.TranscriptCompleted)
     ] == ["first", "second"]
+
+
+async def test_transcriber_does_not_commit_again_when_input_ends_after_flush(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    appended = asyncio.Event()
+    end_input = asyncio.Event()
+
+    async def source() -> AsyncIterator[bytes]:
+        yield b"audio"
+        appended.set()
+        await end_input.wait()
+
+    connection = FakeConnection([{"type": "input_audio_buffer.cleared"}])
+    install_connection(monkeypatch, connection)
+    async with (
+        asyncio.timeout(5),
+        Transcriber(
+            audio_input=AudioStreamInput(source()), provider=DummyProvider()
+        ) as service,
+    ):
+        stream = service.stream()
+        assert isinstance(await anext(stream), events.SessionConnected)
+        await appended.wait()
+        await service.flush()
+        end_input.set()
+        assert [event async for event in stream] == []
+
+    assert [message["type"] for message in connection.sent] == [
+        "session.update",
+        "input_audio_buffer.append",
+        "input_audio_buffer.commit",
+        "input_audio_buffer.clear",
+    ]
+
+
+async def test_transcriber_ignores_only_its_empty_final_commit_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    final_commit = {
+        "type": "input_audio_buffer.commit",
+        "event_id": "vocalbin-final-commit",
+    }
+
+    def error(code: str, event_id: str) -> dict[str, Any]:
+        return {
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "message": code,
+                "code": code,
+                "event_id": event_id,
+            },
+        }
+
+    connection = FakeConnection(
+        [
+            error("input_audio_buffer_commit_empty", final_commit["event_id"]),
+            error("input_audio_buffer_commit_empty", "manual-commit"),
+            error("other_error", final_commit["event_id"]),
+            {"type": "input_audio_buffer.cleared"},
+        ],
+        wait_until_closed=True,
+    )
+    install_connection(monkeypatch, connection)
+    service = Transcriber(
+        audio_input=AudioStreamInput(chunks(b"audio")),
+        model="gpt-4o-transcribe",
+        turn_detection=SemanticVadConfig(),
+        provider=DummyProvider(),
+    )
+
+    async with asyncio.timeout(5):
+        received = [event async for event in service.stream()]
+
+    assert [
+        (event.error.code, event.error.event_id)
+        for event in received
+        if isinstance(event, events.Error)
+    ] == [
+        ("input_audio_buffer_commit_empty", "manual-commit"),
+        ("other_error", final_commit["event_id"]),
+    ]
+    assert final_commit in connection.sent
+    assert connection.closed
 
 
 async def test_transcriber_raises_for_failed_committed_transcription(

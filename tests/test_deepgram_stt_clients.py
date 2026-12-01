@@ -642,7 +642,7 @@ async def test_deepgram_file_upload_closes_files_on_early_failure(
 
     class InterruptedMedia(FakeMedia):
         async def transcribe_file(self, **kwargs: Any) -> Any:
-            assert await anext(kwargs["request"]) == b"audio"
+            assert await anext(aiter(kwargs["request"])) == b"audio"
             started.set()
             if cancel:
                 await asyncio.Event().wait()
@@ -691,7 +691,9 @@ async def test_cancelled_deepgram_file_open_closes_the_late_handle(
         release.set()
 
 
-async def test_deepgram_sdk_accepts_the_streamed_file_body(tmp_path: Path) -> None:
+async def test_deepgram_sdk_retries_with_the_full_streamed_file_body(
+    tmp_path: Path,
+) -> None:
     deepgram = pytest.importorskip("deepgram")
     import httpx
 
@@ -702,6 +704,8 @@ async def test_deepgram_sdk_accepts_the_streamed_file_body(tmp_path: Path) -> No
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(503, headers={"retry-after-ms": "10"})
         return httpx.Response(
             200,
             json={
@@ -721,8 +725,11 @@ async def test_deepgram_sdk_accepts_the_streamed_file_body(tmp_path: Path) -> No
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = deepgram.AsyncDeepgramClient(api_key="test", httpx_client=http)
         response = await Client(sdk_client=client).stt().transcribe(audio_path)
-    assert requests[0].content == data
-    assert requests[0].headers["transfer-encoding"] == "chunked"
+    assert [request.content for request in requests] == [data, data]
+    assert [request.headers["transfer-encoding"] for request in requests] == [
+        "chunked",
+        "chunked",
+    ]
     assert response.request_id == "id"
 
 
@@ -739,6 +746,26 @@ async def test_deepgram_stt_with_options_derives_an_independent_handle() -> None
         "smart_format": True,
     }
     assert stt.options.smart_format is None
+
+
+def test_streaming_options_are_isolated_from_caller_lists() -> None:
+    hints = ["en"]
+    stt = make_streaming_stt(
+        FakeStreamingClient(FakeConnection([])),
+        model="flux-general-multi",
+        language_hints=hints,
+    )
+    snapshot = stt.options.language_hints
+    assert snapshot is not None
+    snapshot.append("de")
+    hints.append("es")
+    replacement = ["it"]
+    derived = stt.with_options(language_hints=replacement)
+    replacement.append("fr")
+
+    assert stt.options.language_hints == ["en"]
+    assert stt.with_options(sample_rate=48000).options.language_hints == ["en"]
+    assert derived.with_options(sample_rate=48000).options.language_hints == ["it"]
 
 
 async def test_deepgram_streaming_stt_releases_the_socket_with_the_stream() -> None:

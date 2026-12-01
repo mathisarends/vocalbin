@@ -37,7 +37,7 @@ jobs:
           fi
 
       - name: Install locked dependencies
-        run: uv sync --locked --dev --group release
+        run: uv sync --locked --dev --group release --all-extras
 
       - name: Run unit tests
         run: uv run pytest
@@ -46,7 +46,7 @@ jobs:
         run: uv build --out-dir dist
 
       - name: Check distribution metadata
-        run: uv run twine check dist/*
+        run: uv run twine check --strict dist/*
 
       - name: Smoke-test wheel
         shell: bash
@@ -84,7 +84,7 @@ jobs:
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@v1.14.0
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   github-release:
     needs: publish-pypi

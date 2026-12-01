@@ -1,5 +1,6 @@
 """Runs the adapters through the real SDK, which the fakes cannot vouch for."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -148,6 +149,33 @@ async def test_deepgram_sdk_carries_aura_speech() -> None:
     assert received == [{"type": "Speak", "text": "Moin"}, {"type": "Flush"}]
 
 
+async def test_deepgram_reopens_a_warm_socket_after_the_peer_closes_it() -> None:
+    disconnected = asyncio.Event()
+    requests: list[str] = []
+
+    async def handler(socket: Any) -> None:
+        speak = json.loads(await socket.recv())
+        assert json.loads(await socket.recv()) == {"type": "Flush"}
+        requests.append(speak["text"])
+        await socket.send(b"audio")
+        await socket.send(json.dumps({"type": "Flushed", "sequence_id": 0}))
+        if len(requests) == 1:
+            await socket.close()
+            disconnected.set()
+        else:
+            await socket.wait_closed()
+
+    async with asyncio.timeout(5), deepgram_server(handler) as client:
+        tts = client.tts()
+        await tts.connect()
+        first = await tts.stream("one").read()
+        await disconnected.wait()
+        second = await tts.stream("two").read()
+
+    assert requests == ["one", "two"]
+    assert first.data == second.data == b"audio"
+
+
 async def test_deepgram_sdk_reports_aura_warnings() -> None:
     async def handler(socket: Any) -> None:
         await socket.recv()
@@ -161,3 +189,19 @@ async def test_deepgram_sdk_reports_aura_warnings() -> None:
                 await anext(speech)
 
     assert error.value.error_code == "TEXT"
+
+
+async def test_deepgram_sdk_transport_timeouts_use_speech_errors() -> None:
+    import httpx
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("Read timed out", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as http:
+        sdk = deepgram.AsyncDeepgramClient(api_key="test", httpx_client=http)
+        async with Client(sdk_client=sdk) as client:
+            with pytest.raises(TextToSpeechError, match="Read timed out") as tts_error:
+                await client.tts().generate("Hello")
+            with pytest.raises(SpeechToTextError, match="Read timed out") as stt_error:
+                await client.stt().transcribe(b"audio")
+    assert tts_error.value.provider == stt_error.value.provider == "deepgram"

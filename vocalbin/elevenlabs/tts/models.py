@@ -3,7 +3,7 @@ from typing import TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from vocalbin.audio import AudioFormat, Encoding
+from vocalbin.audio import AudioFormat, Container, Encoding
 
 
 class OutputFormat(StrEnum):
@@ -32,10 +32,10 @@ class TextToSpeechConfig(BaseModel):
     @property
     def audio_format(self) -> AudioFormat:
         codec, *numbers = self.output_format.split("_")
-        return AudioFormat(
-            _ENCODINGS.get(codec, codec),
-            int(numbers[0]) if numbers else None,
-        )
+        sample_rate = int(numbers[0]) if numbers else None
+        if codec == "wav":
+            return AudioFormat(Encoding.PCM_S16LE, sample_rate, container=Container.WAV)
+        return AudioFormat(_ENCODINGS.get(codec, codec), sample_rate)
 
 
 _ENCODINGS: dict[str, Encoding] = {

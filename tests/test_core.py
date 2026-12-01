@@ -101,7 +101,7 @@ def test_options_handle_inherits_only_explicit_options() -> None:
     handle = _Handle("client", voice="cedar", speed=1.2)
 
     assert handle.options == _Config(voice="cedar", speed=1.2)
-    assert handle._resolve({}) is handle.options
+    assert handle._resolve({}) == handle.options
     assert handle._resolve({"speed": None}) == _Config(voice="cedar")
     assert handle._resolve({"voice": "ash"}) == _Config(voice="ash", speed=1.2)
 

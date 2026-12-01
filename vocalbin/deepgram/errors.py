@@ -8,10 +8,11 @@ from vocalbin.errors import ProviderError
 def _sdk_errors() -> tuple[type[Exception], ...]:
     try:
         from deepgram.core.api_error import ApiError
+        from httpx import TransportError
         from websockets.exceptions import WebSocketException
     except ImportError:
         return ()
-    return (ApiError, WebSocketException)
+    return (ApiError, TransportError, WebSocketException)
 
 
 @contextmanager

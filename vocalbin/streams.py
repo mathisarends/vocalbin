@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import suppress
 from enum import Enum
 from types import TracebackType
 from typing import Any, Self
@@ -24,7 +25,12 @@ class Stream[T]:
     def __init__(self, source: AsyncGenerator[T]) -> None:
         self._source = source
         self._cancelled = False
+        self._started = False
         self._consumer: asyncio.Task[Any] | None = None
+        self._idle = asyncio.Event()
+        self._idle.set()
+        self._closing: asyncio.Task[None] | None = None
+        self._close_lock = asyncio.Lock()
         self._interrupted = False
         self._cancelling = 0
 
@@ -33,12 +39,19 @@ class Stream[T]:
 
     async def __anext__(self) -> T:
         if self._cancelled:
-            await self._source.aclose()
+            await self.aclose()
             raise StopAsyncIteration
+        if not self._idle.is_set():
+            raise RuntimeError("Another task is already reading this stream.")
         task = asyncio.current_task()
+        self._started = True
         self._consumer = task
+        self._idle.clear()
         try:
-            return await anext(self._source)
+            item = await anext(self._source)
+            if self._cancelled:
+                raise asyncio.CancelledError
+            return item
         except asyncio.CancelledError:
             # cancel() interrupts the waiting consumer the way asyncio.timeout()
             # does; a cancellation requested by anyone else still propagates.
@@ -51,6 +64,7 @@ class Stream[T]:
             raise
         finally:
             self._consumer = None
+            self._idle.set()
 
     async def __aenter__(self) -> Self:
         return self
@@ -68,16 +82,34 @@ class Stream[T]:
         if self._cancelled:
             return
         self._cancelled = True
+        self._interrupt()
+        if self._started:
+            self._closing = asyncio.create_task(self._close_source())
+            self._closing.add_done_callback(_retrieve_close_error)
+
+    async def aclose(self) -> None:
+        if not self._idle.is_set():
+            self.cancel()
+            if self._consumer is asyncio.current_task():
+                return
+        elif not self._cancelled:
+            self._cancelled = True
+            self._interrupt()
+        if self._closing is None:
+            await self._close_source()
+        else:
+            await asyncio.shield(self._closing)
+
+    def _interrupt(self) -> None:
         consumer = self._consumer
         if consumer is not None:
             self._interrupted = True
             self._cancelling = consumer.cancelling()
             consumer.cancel()
 
-    async def aclose(self) -> None:
-        self.cancel()
-        # An interrupted consumer closes the source from its own task.
-        if self._consumer is None:
+    async def _close_source(self) -> None:
+        await self._idle.wait()
+        async with self._close_lock:
             await self._source.aclose()
 
 
@@ -133,11 +165,13 @@ class SpeechSession(SpeechStream):
 
     def _read_ahead(self) -> asyncio.Future[bytes]:
         if self._ahead is None:
+            self._started = True
             self._ahead = asyncio.ensure_future(anext(self._source))
         return self._ahead
 
     async def __aenter__(self) -> Self:
-        self._read_ahead()
+        if not self._cancelled:
+            self._read_ahead()
         return self
 
     async def __anext__(self) -> bytes:
@@ -151,21 +185,26 @@ class SpeechSession(SpeechStream):
             if self._cancelled and (task is None or not task.cancelling()):
                 raise StopAsyncIteration from None
             raise
+        if self._cancelled:
+            raise StopAsyncIteration
         self._ahead = None
         self._read_ahead()
         return chunk
 
-    def cancel(self) -> None:
-        self._cancelled = True
+    def _interrupt(self) -> None:
         if self._ahead is not None:
             self._ahead.cancel()
 
-    async def aclose(self) -> None:
-        self.cancel()
+    async def _close_source(self) -> None:
         ahead = self._ahead
         if ahead is not None:
             await asyncio.wait({ahead})
             if not ahead.cancelled():
                 # Marks a failure nobody awaited as retrieved.
                 ahead.exception()
-        await self._source.aclose()
+        await super()._close_source()
+
+
+def _retrieve_close_error(task: asyncio.Task[None]) -> None:
+    with suppress(asyncio.CancelledError):
+        task.exception()
