@@ -376,7 +376,7 @@ Use `async for chunk in tts.stream(text)` to consume audio as it arrives.
 Both TTS methods accept a per-call `config`. Audio defaults to MP3 at 44.1 kHz
 and 128 kbps. Scribe v2 accepts encoded audio bytes and returns the transcript
 on `result.text` and the full JSON response on `result.raw`. To supply your own
-`httpx.AsyncClient`, configure its `xi-api-key` header and pass it as `client=`.
+`httpx2.AsyncClient`, configure its `xi-api-key` header and pass it as `client=`.
 
 Run the [round-trip example](examples/elevenlabs/round_trip.py) with
 `uv run python examples/elevenlabs/round_trip.py`.

@@ -1,6 +1,6 @@
 from collections.abc import AsyncGenerator
 
-import httpx
+import httpx2
 
 from vocalbin import ports
 from vocalbin.elevenlabs._client import ElevenLabsClient
@@ -16,7 +16,7 @@ class TextToSpeech(
         self,
         api_key: str | None = None,
         *,
-        client: httpx.AsyncClient | None = None,
+        client: httpx2.AsyncClient | None = None,
         config: TextToSpeechConfig | None = None,
     ) -> None:
         super().__init__(api_key, client=client)
@@ -24,7 +24,7 @@ class TextToSpeech(
 
     def _request(
         self, text: str, config: TextToSpeechConfig, *, streaming: bool
-    ) -> httpx.Request:
+    ) -> httpx2.Request:
         if not text.strip():
             raise ValueError("text must not be blank")
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{config.voice_id}"

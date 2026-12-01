@@ -4,7 +4,7 @@ from contextlib import aclosing
 from email import policy
 from email.parser import BytesParser
 
-import httpx
+import httpx2
 import pytest
 from pydantic import ValidationError
 
@@ -23,7 +23,7 @@ async def test_credentials_and_client_ownership(monkeypatch):
         assert env.client.headers["xi-api-key"] == "from-env"
         assert explicit.client.headers["xi-api-key"] == "explicit"
     assert env.client.is_closed and explicit.client.is_closed
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         with pytest.raises(ValueError, match="either"):
             TextToSpeech("explicit", client=client)
         async with TextToSpeech(client=client) as tts:
@@ -42,7 +42,7 @@ async def test_generate():
             "model_id": "eleven_flash_v2_5",
             "text": "Hi",
         }
-        return httpx.Response(
+        return httpx2.Response(
             200, content=b"pcm", headers={"content-type": "audio/pcm"}
         )
 
@@ -52,7 +52,7 @@ async def test_generate():
         model="eleven_flash_v2_5",
         output_format=OutputFormat.PCM_16000,
     )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
         tts = TextToSpeech(client=client, config=default)
         result = await tts.generate("Hi", config=override)
         assert result.audio == b"pcm" and result.content_type == "audio/pcm"
@@ -65,7 +65,7 @@ async def test_generate():
             TextToSpeechConfig(voice_id="../bad")
 
 
-class AudioChunks(httpx.AsyncByteStream):
+class AudioChunks(httpx2.AsyncByteStream):
     closed = False
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
@@ -83,9 +83,9 @@ async def test_stream(early_exit):
     def handle(request):
         assert request.url.path == "/v1/text-to-speech/voice/stream"
         assert request.url.params["output_format"] == "mp3_44100_128"
-        return httpx.Response(200, stream=audio)
+        return httpx2.Response(200, stream=audio)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
         tts = TextToSpeech(client=client, config=TextToSpeechConfig(voice_id="voice"))
         async with aclosing(tts.stream("hello")) as chunks:
             assert await anext(chunks) == b"first" and not audio.closed
@@ -116,9 +116,9 @@ async def test_transcribe(config):
             assert parts["language_code"].get_content() == "de"
         else:
             assert "language_code" not in parts
-        return httpx.Response(200, json=raw)
+        return httpx2.Response(200, json=raw)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
         stt = SpeechToText(client=client)
         result = await stt.transcribe(b"audio", config=config, filename="hello.mp3")
         assert result.text == "Hallo" and result.raw == raw
@@ -128,14 +128,14 @@ async def test_transcribe(config):
 
 async def test_provider_errors():
     def handle(request):
-        return httpx.Response(429, json={"detail": "quota"})
+        return httpx2.Response(429, json={"detail": "quota"})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
         tts = TextToSpeech(client=client, config=TextToSpeechConfig(voice_id="voice"))
-        with pytest.raises(httpx.HTTPStatusError) as error:
+        with pytest.raises(httpx2.HTTPStatusError) as error:
             await anext(tts.stream("hello"))
         assert error.value.response.json() == {"detail": "quota"}
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             await tts.generate("hello")
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             await SpeechToText(client=client).transcribe(b"audio")
