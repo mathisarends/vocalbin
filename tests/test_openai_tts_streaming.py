@@ -2,7 +2,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 import pytest
 from openai import AsyncOpenAI
 
@@ -10,7 +10,7 @@ from vocalbin import RESET
 from vocalbin.openai import TextToSpeech, TextToSpeechConfig, TextToSpeechFormat
 
 
-class GatedAudio(httpx.AsyncByteStream):
+class GatedAudio(httpx2.AsyncByteStream):
     def __init__(self) -> None:
         self.release = asyncio.Event()
         self.closed = False
@@ -28,15 +28,15 @@ class GatedAudio(httpx.AsyncByteStream):
 
 async def test_openai_tts_stream_yields_before_the_response_finishes() -> None:
     audio = GatedAudio()
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(200, stream=audio)
+        return httpx2.Response(200, stream=audio)
 
     async with AsyncOpenAI(
         api_key="test",
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
         tts = TextToSpeech(client=client, instructions="Calm", speed=1.2)
         stream = tts.stream(
@@ -64,9 +64,9 @@ async def test_openai_tts_stream_yields_before_the_response_finishes() -> None:
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_openai_tts_stream_closes_response_on_early_exit(cancel: bool) -> None:
     audio = GatedAudio()
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=audio))
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, stream=audio))
     async with AsyncOpenAI(
-        api_key="test", http_client=httpx.AsyncClient(transport=transport)
+        api_key="test", http_client=httpx2.AsyncClient(transport=transport)
     ) as client:
         stream = TextToSpeech(client=client).stream(
             "Hallo", config=TextToSpeechConfig()

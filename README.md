@@ -619,7 +619,8 @@ external audio file.
 Both concrete services accept an existing `AsyncOpenAI` instance via `client=`,
 which lets you share one configured client (custom `base_url`, timeouts, retries)
 across both services. Injected clients remain owned by the caller and are not
-closed by `vocalbin`:
+closed by `vocalbin`. When configuring `http_client=` on `AsyncOpenAI`, use an
+`httpx2.AsyncClient`.
 
 ```python
 from openai import AsyncOpenAI

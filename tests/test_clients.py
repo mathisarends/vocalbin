@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
 from openai import AsyncOpenAI, omit
 from openai.types.audio import Transcription
@@ -360,8 +360,10 @@ async def test_openai_path_upload_streams_and_rewinds_on_retry(
         files.append(file)
         return file
 
-    class RetryTransport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    class RetryTransport(httpx2.AsyncBaseTransport):
+        async def handle_async_request(
+            self, request: httpx2.Request
+        ) -> httpx2.Response:
             nonlocal attempts
             attempts += 1
             assert request.url.path == "/custom/audio/transcriptions"
@@ -374,7 +376,7 @@ async def test_openai_path_upload_streams_and_rewinds_on_retry(
                         assert chunk == audio[: 64 * 1024]
                         assert reads == [64 * 1024]
                         break
-                return httpx.Response(500, headers={"retry-after-ms": "1"})
+                return httpx2.Response(500, headers={"retry-after-ms": "1"})
 
             body = await request.aread()
             assert int(request.headers["content-length"]) == len(body)
@@ -399,9 +401,9 @@ async def test_openai_path_upload_streams_and_rewinds_on_retry(
             assert ("timestamp_granularities[]", "word") in fields
             assert ("timestamp_granularities[]", "segment") in fields
             assert ("chunking_strategy[type]", "server_vad") in fields
-            return httpx.Response(200, json={"text": "hello", "duration": 1.0})
+            return httpx2.Response(200, json={"text": "hello", "duration": 1.0})
 
-    async with httpx.AsyncClient(transport=RetryTransport()) as http:
+    async with httpx2.AsyncClient(transport=RetryTransport()) as http:
         client = AsyncOpenAI(
             api_key="local",
             base_url="https://example.invalid/custom/",
@@ -432,11 +434,11 @@ async def test_openai_path_upload_keeps_plain_text_response(tmp_path: Path) -> N
     path = tmp_path / "speech.wav"
     path.write_bytes(b"audio")
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: httpx2.Request) -> httpx2.Response:
         assert b'name="response_format"\r\n\r\ntext\r\n' in request.content
-        return httpx.Response(200, text="plain transcript")
+        return httpx2.Response(200, text="plain transcript")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
         service = SpeechToText(client=AsyncOpenAI(api_key="local", http_client=http))
         result = await service.transcribe(path, response_format=SpeechToTextFormat.TEXT)
 
@@ -491,13 +493,13 @@ async def test_openai_path_upload_closes_file_when_send_is_cancelled(
         files.append(file)
         return file
 
-    async def respond(request: httpx.Request) -> httpx.Response:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         assert b"audio" in request.content
         sending.set()
         await asyncio.Event().wait()
         raise AssertionError("Expected cancellation")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
         service = SpeechToText(client=AsyncOpenAI(api_key="local", http_client=http))
         monkeypatch.setattr(Path, "open", open_file)
         task = asyncio.create_task(service.transcribe(path))
