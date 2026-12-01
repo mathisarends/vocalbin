@@ -325,6 +325,10 @@ def parse_options(argv: list[str] | None = None) -> Options:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from dotenv import load_dotenv
+
+    # vocalbin reads credentials from the environment only.
+    load_dotenv()
     options = parse_options(argv)
     print(json.dumps(asyncio.run(benchmark(options)), indent=2, allow_nan=False))
 
