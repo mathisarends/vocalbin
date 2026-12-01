@@ -1,4 +1,4 @@
 from .client import SpeechToText
-from .models import SpeechToTextConfig, SpeechToTextResponse
+from .models import SpeechToTextConfig, SpeechToTextOptions
 
-__all__ = ["SpeechToText", "SpeechToTextConfig", "SpeechToTextResponse"]
+__all__ = ["SpeechToText", "SpeechToTextConfig", "SpeechToTextOptions"]

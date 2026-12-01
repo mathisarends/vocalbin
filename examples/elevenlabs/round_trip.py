@@ -1,14 +1,18 @@
 import asyncio
 
-from vocalbin.elevenlabs import SpeechToText, TextToSpeech, TextToSpeechConfig
+from dotenv import load_dotenv
+
+from vocalbin.elevenlabs import Client
+
+load_dotenv()
 
 
 async def main() -> None:
-    config = TextToSpeechConfig(voice_id="JBFqnCBsd6RMkjVDRZzb")
-    async with TextToSpeech(config=config) as tts:
-        speech = await tts.generate("Hallo von vocalbin!")
-    async with SpeechToText() as stt:
-        transcript = await stt.transcribe(speech.audio, filename="speech.mp3")
+    async with Client() as client:
+        speech = await client.tts(voice_id="JBFqnCBsd6RMkjVDRZzb").generate(
+            "Hallo von vocalbin!"
+        )
+        transcript = await client.stt().transcribe(speech.data, filename="speech.mp3")
     print(transcript.text)
 
 

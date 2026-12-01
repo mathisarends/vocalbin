@@ -1,30 +1,50 @@
-from vocalbin import _legacy as ports
-from vocalbin.elevenlabs._client import ElevenLabsClient
-from vocalbin.elevenlabs.stt.models import SpeechToTextConfig, SpeechToTextResponse
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import TYPE_CHECKING, Self, Unpack
+
+from vocalbin import ports
+from vocalbin._handles import OptionsHandle
+from vocalbin.elevenlabs._errors import translate_errors
+from vocalbin.elevenlabs.stt.models import SpeechToTextConfig, SpeechToTextOptions
+from vocalbin.errors import SpeechToTextError
+from vocalbin.transcript import Transcript
+
+if TYPE_CHECKING:
+    from vocalbin.elevenlabs.client import Client
 
 
-class SpeechToText(
-    ElevenLabsClient,
-    ports.SpeechToText[bytes, SpeechToTextConfig, SpeechToTextResponse],
-):
+class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToText):
+    def __init__(self, client: Client, **options: Unpack[SpeechToTextOptions]) -> None:
+        super().__init__(client, SpeechToTextConfig, options)
+
+    def with_options(self, **overrides: Unpack[SpeechToTextOptions]) -> Self:
+        return self._derive(overrides)
+
     async def transcribe(
         self,
-        audio: bytes,
+        audio: bytes | str | Path,
         *,
-        config: SpeechToTextConfig | None = None,
-        filename: str = "audio",
-    ) -> SpeechToTextResponse:
+        filename: str | None = None,
+        **overrides: Unpack[SpeechToTextOptions],
+    ) -> Transcript:
+        config = self._resolve(overrides)
+        if not isinstance(audio, bytes):
+            path = Path(audio)
+            filename = filename or path.name
+            audio = await asyncio.to_thread(path.read_bytes)
         if not audio:
             raise ValueError("audio must not be empty")
-        resolved = config or SpeechToTextConfig()
-        fields: dict[str, str] = {"model_id": resolved.model}
-        if resolved.language_code is not None:
-            fields["language_code"] = resolved.language_code
-        response = await self.client.post(
-            "https://api.elevenlabs.io/v1/speech-to-text",
-            data=fields,
-            files={"file": (filename, audio)},
-        )
-        response.raise_for_status()
+        fields: dict[str, str] = {"model_id": config.model}
+        if config.language_code is not None:
+            fields["language_code"] = config.language_code
+        with translate_errors(SpeechToTextError):
+            response = await self._client.http.post(
+                "https://api.elevenlabs.io/v1/speech-to-text",
+                data=fields,
+                files={"file": (filename or "audio", audio)},
+            )
+            response.raise_for_status()
         raw = response.json()
-        return SpeechToTextResponse(text=raw["text"], raw=raw)
+        return Transcript(text=raw["text"], raw=raw)
