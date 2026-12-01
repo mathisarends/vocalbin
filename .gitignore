@@ -84,6 +84,9 @@ dmypy.json
 # Claude Code
 .claude/
 
+# Installed by uv run smelt skill install
+/.agents/skills/smelt/
+
 # OS
 .DS_Store
 Thumbs.db

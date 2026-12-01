@@ -6,12 +6,13 @@ from typing import TYPE_CHECKING, Self, Unpack
 import httpx2
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
 from vocalbin.audio import Audio
-from vocalbin.elevenlabs._errors import translate_errors
+from vocalbin.elevenlabs.errors import translate_errors
 from vocalbin.elevenlabs.tts.models import TextToSpeechConfig, TextToSpeechOptions
 from vocalbin.errors import TextToSpeechError
+from vocalbin.handles import OptionsHandle
 from vocalbin.streams import SpeechStream
+from vocalbin.text import validate_text
 
 if TYPE_CHECKING:
     from vocalbin.elevenlabs.client import Client
@@ -56,8 +57,7 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
     def _request(
         self, text: str, config: TextToSpeechConfig, *, streaming: bool
     ) -> httpx2.Request:
-        if not text.strip():
-            raise ValueError("text must not be blank")
+        validate_text(text)
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{config.voice_id}"
         return self._client.http.build_request(
             "POST",

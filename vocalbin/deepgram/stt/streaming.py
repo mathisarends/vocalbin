@@ -5,16 +5,16 @@ from collections.abc import AsyncGenerator, AsyncIterable
 from typing import TYPE_CHECKING, Any, Self, Unpack
 
 from vocalbin import events, ports
-from vocalbin._handles import OptionsHandle
-from vocalbin._tasks import stop_task
 from vocalbin.deepgram import events as deepgram_events
-from vocalbin.deepgram._errors import translate_errors
+from vocalbin.deepgram.errors import translate_errors
 from vocalbin.deepgram.stt.models import (
     StreamingSpeechToTextConfig,
     StreamingSpeechToTextOptions,
 )
 from vocalbin.errors import SpeechToTextError
+from vocalbin.handles import OptionsHandle
 from vocalbin.streams import Stream
+from vocalbin.tasks import stop_task
 
 if TYPE_CHECKING:
     from deepgram.listen.v2.socket_client import (

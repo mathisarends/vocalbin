@@ -265,4 +265,5 @@ async def test_benchmark_releases_cold_services_before_constructing_the_next() -
         return bench.Service(service, service)
 
     await bench.benchmark(bench.Options("fake", runs=2, mode="both"), build)
+    assert len(references) == 3
     assert all(reference() is None for reference in references)

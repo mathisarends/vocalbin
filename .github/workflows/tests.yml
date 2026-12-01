@@ -29,5 +29,10 @@ jobs:
       - name: Check public API types
         run: uv run mypy
 
+      - name: Check architecture and source conventions
+        run: |
+          uv run smelt check --fail-on warning --format concise
+          uv run ruff check .
+
       - name: Run unit tests
         run: uv run pytest

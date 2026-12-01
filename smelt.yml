@@ -1,0 +1,110 @@
+version: 2
+
+project:
+  source_roots: [.]
+  root_packages: [vocalbin]
+  test_roots: [tests]
+  exclude:
+    - path: examples/**
+      reason: Examples are consumer applications outside the library architecture.
+    - path: scripts/**
+      reason: Benchmark and voice generation scripts are development tools.
+
+architecture:
+  import_graph:
+    transitive: true
+    cycles: [modules]
+    # Handles refer back to their owning client only in type annotations.
+    type_checking_cycles: ignore
+  layers:
+    core:
+      modules: [vocalbin]
+      third_party: {default: deny, allow: [pydantic]}
+    openai_credentials:
+      modules: [vocalbin.openai.credentials]
+    realtime:
+      modules: [vocalbin.openai.realtime]
+      may_depend_on: [openai_credentials]
+    openai:
+      modules: [vocalbin.openai]
+      may_depend_on: [core, openai_credentials, realtime]
+    cartesia:
+      modules: [vocalbin.cartesia]
+      may_depend_on: [core]
+    deepgram:
+      modules: [vocalbin.deepgram]
+      may_depend_on: [core]
+    elevenlabs:
+      modules: [vocalbin.elevenlabs]
+      may_depend_on: [core]
+    piper:
+      modules: [vocalbin.piper]
+      may_depend_on: [core]
+  packages:
+    speech:
+      match: vocalbin
+      required: [ports]
+    realtime:
+      match: vocalbin.openai.realtime
+      required: [ports, models]
+    openai:
+      match: vocalbin.openai
+      required: [client, credentials]
+    cartesia:
+      match: vocalbin.cartesia
+      required: [client, credentials]
+    deepgram:
+      match: vocalbin.deepgram
+      required: [client, credentials]
+    elevenlabs:
+      match: vocalbin.elevenlabs
+      required: [client, credentials]
+    piper:
+      match: vocalbin.piper
+      required: [client, config]
+
+style:
+  private_modules: forbid
+  reexports: all
+  str_enum_values: explicit
+
+rules:
+  architecture/layer-boundary: error
+  architecture/forbidden-third-party-import: error
+  architecture/import-cycle: error
+  architecture/shared-imports-feature: error
+  architecture/uncovered-source: error
+  architecture/missing-required-module: error
+
+  complexity/excess-positional-parameters: {severity: warning, max: 3}
+  complexity/duplicate-function: warning
+  complexity/forbidden-nested-conditional: warning
+  frameworks/prefer-secret-type: warning
+  idioms/bundled-instance-assignment: warning
+  idioms/missing-broad-except-reason: warning
+  idioms/duplicate-narrowing-assert: warning
+  idioms/loop-invariant-collection: warning
+  idioms/redundant-getattr: warning
+  layout/definition-order: warning
+  layout/forbidden-private-module: error
+  layout/reexport-only-module: warning
+  layout/misplaced-module-logger: warning
+  layout/redundant-comment: warning
+  modeling/str-enum-value-convention: warning
+  modeling/mutable-field-in-frozen-dataclass: warning
+  modeling/prefer-error-name: warning
+  typing/implicit-optional-default: warning
+  typing/deprecated-async-contextmanager-return: warning
+  typing/prefer-inline-type-parameters: warning
+  visibility/misplaced-dunder-all: error
+  visibility/reexport-convention: warning
+  visibility/redundant-private-delegate: warning
+
+  tests/string-patch-target: warning
+  tests/missing-outcome-check: warning
+  tests/vacuous-assertion: warning
+  tests/unbounded-wait: warning
+  tests/missing-await-assertion: warning
+  tests/nondeterministic-data: warning
+  tests/missing-skip-reason: warning
+  tests/duplicate-fixture-name: warning

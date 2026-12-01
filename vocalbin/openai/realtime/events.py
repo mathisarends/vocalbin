@@ -106,23 +106,3 @@ type TranslationEvent = (
     | TranslationClosed
     | Error
 )
-
-
-__all__ = [
-    "AudioFormat",
-    "Error",
-    "ErrorDetails",
-    "Event",
-    "Logprob",
-    "SessionConnected",
-    "SourceTranscriptDelta",
-    "SpeechStarted",
-    "SpeechStopped",
-    "TranscriptCompleted",
-    "TranscriptDelta",
-    "TranscriptionEvent",
-    "TranslationAudioDelta",
-    "TranslationClosed",
-    "TranslationEvent",
-    "TranslationTranscriptDelta",
-]

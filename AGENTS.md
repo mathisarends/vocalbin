@@ -1,5 +1,10 @@
 # Repository conventions
 
+Use `uv run smelt context <path> --guide` for the rules that apply to a module.
+Run `uv run smelt check --fail-on warning` after changing the policy.
+
+- Name modules and packages without a leading underscore. Python special
+  modules such as `__init__.py` and `__main__.py` keep their standard names.
 - Use relative imports for package re-exports in `__init__.py`; use absolute imports in all other modules.
 - Model provider interfaces with `ABC` and `@abstractmethod`, not `Protocol`.
 - Keep provider ports beside the models they describe: speech ports in

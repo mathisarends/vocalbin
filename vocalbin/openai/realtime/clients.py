@@ -9,7 +9,6 @@ from urllib.parse import urlencode
 
 from vocalbin.openai.credentials import Credentials
 from vocalbin.openai.realtime import ports
-from vocalbin.openai.realtime._resampling import _MicrophoneResampler
 from vocalbin.openai.realtime.audio import MicrophoneInput
 from vocalbin.openai.realtime.base import (
     TRANSCRIPTION_SPEC,
@@ -36,6 +35,7 @@ from vocalbin.openai.realtime.models import (
     TranslationConfig,
     TranslationOptions,
 )
+from vocalbin.openai.realtime.resampling import _MicrophoneResampler
 
 
 async def _connect_websocket(url: str, headers: dict[str, str]) -> Any:
@@ -147,7 +147,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         *,
         spec: RealtimeSessionSpec[EventT],
         session_update: RealtimeSessionUpdate,
-        audio_input: ports.AudioInput,
+        audio_input: ports.AudioInput | None,
         provider: ports.Provider,
         model: str,
     ) -> None:
@@ -157,7 +157,9 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         self._stop_lock = asyncio.Lock()
         self._spec: RealtimeSessionSpec[EventT] = spec
         self._session_update = session_update
-        self._audio_input = audio_input
+        self._audio_input = (
+            audio_input if audio_input is not None else MicrophoneInput()
+        )
         self._connection = _RealtimeWebSocket(provider, spec.session_type, model)
         self._sender_task: asyncio.Task[None] | None = None
         self._sender_error: Exception | None = None
@@ -285,6 +287,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            # Close the socket to wake the receiver so it can raise the sender's error.
             self._sender_error = exc
             await self._connection.close()
 
@@ -309,10 +312,21 @@ class Transcriber(
         super().__init__(
             spec=TRANSCRIPTION_SPEC,
             session_update=RealtimeTranscriptionSessionUpdate.from_config(self.options),
-            audio_input=audio_input or MicrophoneInput(),
+            audio_input=audio_input,
             provider=resolved_provider,
             model=self.options.model,
         )
+
+    async def flush(self) -> None:
+        async with self._audio_send_lock:
+            if not self._session_started:
+                raise RuntimeError("Cannot flush before stream() has started.")
+            if not self._connection.is_connected:
+                raise RuntimeError(
+                    "Cannot flush after the realtime session has closed."
+                )
+            await self._drain_resampler()
+            await self._connection.send(self._spec.input_finished())
 
     def _parse_event(self, payload: dict[str, Any]) -> TranscriptionEvent | None:
         match payload.get("type"):
@@ -339,17 +353,6 @@ class Transcriber(
         # every committed item, whose transcription may complete out of order.
         await self._connection.send(RealtimeTranscriptionAudioClear())
 
-    async def flush(self) -> None:
-        async with self._audio_send_lock:
-            if not self._session_started:
-                raise RuntimeError("Cannot flush before stream() has started.")
-            if not self._connection.is_connected:
-                raise RuntimeError(
-                    "Cannot flush after the realtime session has closed."
-                )
-            await self._drain_resampler()
-            await self._connection.send(self._spec.input_finished())
-
 
 class Translator(
     _RealtimeStreamer[TranslationEvent],
@@ -369,7 +372,7 @@ class Translator(
         super().__init__(
             spec=TRANSLATION_SPEC,
             session_update=RealtimeTranslationSessionUpdate.from_config(self.options),
-            audio_input=audio_input or MicrophoneInput(),
+            audio_input=audio_input,
             provider=resolved_provider,
             model=self.options.model,
         )

@@ -16,7 +16,6 @@ from vocalbin import (
     TextToSpeechError,
     ports,
 )
-from vocalbin._tasks import stop_task
 from vocalbin.cartesia import (
     AudioEncoding,
     Client,
@@ -26,8 +25,9 @@ from vocalbin.cartesia import (
     TextToSpeechOptions,
     WavOutputFormat,
 )
-from vocalbin.cartesia import _errors as cartesia_errors
 from vocalbin.cartesia import client as cartesia_client
+from vocalbin.cartesia import errors as cartesia_errors
+from vocalbin.tasks import stop_task
 
 
 class FakeBinaryResponse:
@@ -645,10 +645,11 @@ async def test_cartesia_close_during_connect_releases_the_late_socket() -> None:
     sdk.tts.manager = SlowManager(sdk.connection)
     client = client_for(sdk)
     opening = asyncio.create_task(client.connect())
-    await entered.wait()
-    closing = asyncio.create_task(client.aclose())
-    release.set()
-    await asyncio.gather(opening, closing)
+    async with asyncio.timeout(5):
+        await entered.wait()
+        closing = asyncio.create_task(client.aclose())
+        release.set()
+        await asyncio.gather(opening, closing)
     assert sdk.tts.manager.exited == 1
 
 

@@ -652,11 +652,11 @@ async def test_deepgram_file_upload_closes_files_on_early_failure(
     client.listen.v1.media = InterruptedMedia(None)
     service = make_stt(client)
     task = asyncio.create_task(service.transcribe(audio_path))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), timeout=5)
     if cancel:
         task.cancel()
     with pytest.raises(asyncio.CancelledError if cancel else RuntimeError):
-        await task
+        await asyncio.wait_for(task, timeout=5)
     assert audio_file.closed
 
 
@@ -685,7 +685,7 @@ async def test_cancelled_deepgram_file_open_closes_the_late_handle(
         task.cancel()
         release.set()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await asyncio.wait_for(task, timeout=5)
         assert audio_file.closed
     finally:
         release.set()

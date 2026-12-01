@@ -92,6 +92,20 @@ def install_connection(
     monkeypatch.setattr(realtime_module, "_connect_websocket", connect)
 
 
+def test_realtime_keeps_falsy_audio_input() -> None:
+    class EmptyInput(AudioStreamInput):
+        def __len__(self) -> int:
+            return 0
+
+    source = EmptyInput(chunks())
+    transcriber = Transcriber(audio_input=source, provider=DummyProvider())
+    translator = Translator(
+        target_language="en", audio_input=source, provider=DummyProvider()
+    )
+    assert transcriber._audio_input is source
+    assert translator._audio_input is source
+
+
 def test_realtime_transcriber_takes_its_options_as_keywords() -> None:
     audio_input = AudioStreamInput(chunks())
 
@@ -782,10 +796,10 @@ async def test_realtime_cancelled_startup_closes_connection(
     monkeypatch.setattr(audio_input, "start", start)
     service = Transcriber(audio_input=audio_input, provider=DummyProvider())
     task = asyncio.create_task(anext(service.stream()))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(task, timeout=5)
     assert connection.closed
     assert audio_input.stop_calls == 1
 

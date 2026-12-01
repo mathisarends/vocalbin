@@ -62,6 +62,7 @@ async def transcribe_file(
     client: AsyncOpenAI,
     path: Path,
     params: dict[str, Any],
+    *,
     response_format: SpeechToTextFormat,
 ) -> _TranscriptionResult:
     fields = {key: value for key, value in params.items() if key != "extra_body"}

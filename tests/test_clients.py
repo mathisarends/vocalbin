@@ -38,6 +38,7 @@ from vocalbin.openai import (
     TextToSpeechVoice,
     TimestampGranularity,
 )
+from vocalbin.openai import client as openai_client
 
 
 class FakeEndpoint:
@@ -236,7 +237,7 @@ async def test_owned_sdk_client_is_closed_by_context_manager(
         assert api_key == "explicit-key"
         return cast(AsyncOpenAI, sdk)
 
-    monkeypatch.setattr("vocalbin.openai.client.AsyncOpenAI", create_sdk)
+    monkeypatch.setattr(openai_client, "AsyncOpenAI", create_sdk)
 
     async with Client(api_key="explicit-key") as client:
         assert client.sdk is sdk
@@ -513,7 +514,7 @@ async def test_openai_path_upload_closes_file_when_open_is_cancelled(
         finally:
             release.set()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await asyncio.wait_for(task, timeout=5)
 
     if not fail_open:
         assert len(files) == 1 and files[0].closed

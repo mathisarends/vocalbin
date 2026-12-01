@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from asyncio import sleep
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from time import monotonic
@@ -84,7 +84,7 @@ class _SocketPool:
             await self._open(socket)
 
     @asynccontextmanager
-    async def acquire(self, params: dict[str, str]) -> AsyncIterator[_Lease]:
+    async def acquire(self, params: dict[str, str]) -> AsyncGenerator[_Lease]:
         warm = self._warm.get(_key(params))
         if warm is None:
             async with AsyncExitStack() as socket:
@@ -108,6 +108,16 @@ class _SocketPool:
                     async with self._lifecycle_lock:
                         await warm.close()
 
+    async def aclose(self) -> None:
+        async with self._lifecycle_lock:
+            self._closed = True
+            async with AsyncExitStack() as cleanup:
+                for temporary in self._temporary:
+                    cleanup.push_async_callback(temporary.aclose)
+                for warm in self._warm.values():
+                    cleanup.push_async_callback(warm.close)
+            self._warm.clear()
+
     def _check_open(self) -> None:
         if self._closed:
             raise RuntimeError("The Deepgram client has been closed.")
@@ -120,16 +130,6 @@ class _SocketPool:
                 socket.connection = await manager.__aenter__()
                 socket.manager = manager
             return socket.connection
-
-    async def aclose(self) -> None:
-        async with self._lifecycle_lock:
-            self._closed = True
-            async with AsyncExitStack() as cleanup:
-                for temporary in self._temporary:
-                    cleanup.push_async_callback(temporary.aclose)
-                for warm in self._warm.values():
-                    cleanup.push_async_callback(warm.close)
-            self._warm.clear()
 
 
 def _key(params: dict[str, str]) -> _Key:

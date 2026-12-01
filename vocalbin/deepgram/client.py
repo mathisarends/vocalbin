@@ -9,8 +9,8 @@ from vocalbin.deepgram.stt.models import (
     StreamingSpeechToTextOptions,
 )
 from vocalbin.deepgram.stt.streaming import StreamingSpeechToText
-from vocalbin.deepgram.tts._connection import _SocketPool
 from vocalbin.deepgram.tts.client import TextToSpeech
+from vocalbin.deepgram.tts.connection import _SocketPool
 from vocalbin.deepgram.tts.models import TextToSpeechOptions
 from vocalbin.ports import AsyncClosable
 

@@ -65,10 +65,10 @@ async def test_cancel_from_another_task_ends_a_waiting_consumer_cleanly() -> Non
         return [item async for item in stream]
 
     consumer = asyncio.create_task(consume())
-    await source.waiting.wait()
+    await asyncio.wait_for(source.waiting.wait(), timeout=5)
     stream.cancel()
 
-    assert await consumer == [b"a"]
+    assert await asyncio.wait_for(consumer, timeout=5) == [b"a"]
     assert source.closed
     assert not consumer.cancelled()
 
@@ -77,11 +77,11 @@ async def test_aclose_from_another_task_interrupts_the_consumer() -> None:
     source = Source(block=True)
     stream = Stream(source.generate())
     consumer = asyncio.create_task(anext(stream, None))
-    await source.waiting.wait()
+    await asyncio.wait_for(source.waiting.wait(), timeout=5)
 
     await stream.aclose()
 
-    assert await consumer is None
+    assert await asyncio.wait_for(consumer, timeout=5) is None
     assert source.closed
 
 
@@ -89,12 +89,12 @@ async def test_consumer_cancellation_still_propagates() -> None:
     source = Source(block=True)
     stream = Stream(source.generate())
     consumer = asyncio.create_task(anext(stream))
-    await source.waiting.wait()
+    await asyncio.wait_for(source.waiting.wait(), timeout=5)
 
     consumer.cancel()
 
     with pytest.raises(asyncio.CancelledError):
-        await consumer
+        await asyncio.wait_for(consumer, timeout=5)
     assert source.closed
 
 
@@ -102,13 +102,13 @@ async def test_consumer_cancellation_wins_over_a_simultaneous_stream_cancel() ->
     source = Source(block=True)
     stream = Stream(source.generate())
     consumer = asyncio.create_task(anext(stream))
-    await source.waiting.wait()
+    await asyncio.wait_for(source.waiting.wait(), timeout=5)
 
     stream.cancel()
     consumer.cancel()
 
     with pytest.raises(asyncio.CancelledError):
-        await consumer
+        await asyncio.wait_for(consumer, timeout=5)
 
 
 async def test_speech_stream_reads_the_remaining_audio_with_its_format() -> None:
@@ -203,12 +203,13 @@ async def test_session_cancel_from_another_task_ends_the_consumer() -> None:
             return [chunk async for chunk in session]
 
         consumer = asyncio.create_task(consume())
-        while not synthesizer.received:
-            await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            while not synthesizer.received:
+                await asyncio.sleep(0)
         await asyncio.sleep(0)
         session.cancel()
 
-        assert await consumer == [b"one"]
+        assert await asyncio.wait_for(consumer, timeout=5) == [b"one"]
 
     assert synthesizer.closed
 
@@ -218,10 +219,10 @@ async def test_session_consumer_cancellation_propagates() -> None:
 
     async with SpeechSession(synthesizer, PCM) as session:
         consumer = asyncio.create_task(anext(session))
-        await synthesizer.started.wait()
+        await asyncio.wait_for(synthesizer.started.wait(), timeout=5)
         consumer.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await consumer
+            await asyncio.wait_for(consumer, timeout=5)
 
 
 async def test_session_raises_provider_failures_to_the_consumer() -> None:

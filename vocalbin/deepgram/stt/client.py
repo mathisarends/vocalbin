@@ -7,14 +7,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Self, Unpack, cast
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
-from vocalbin.deepgram._errors import translate_errors
+from vocalbin.deepgram.errors import translate_errors
 from vocalbin.deepgram.stt.models import (
     SpeechToTextConfig,
     SpeechToTextOptions,
     Transcript,
 )
 from vocalbin.errors import SpeechToTextError
+from vocalbin.handles import OptionsHandle
 
 if TYPE_CHECKING:
     from deepgram import ListenV1Response
@@ -51,7 +51,7 @@ _FILE_CHUNK_SIZE = 64 * 1024
 @asynccontextmanager
 async def _audio_request(
     audio: bytes | str | Path,
-) -> AsyncIterator[bytes | AsyncIterator[bytes]]:
+) -> AsyncGenerator[bytes | AsyncIterator[bytes]]:
     if isinstance(audio, bytes):
         if not audio:
             raise ValueError("audio must not be empty")

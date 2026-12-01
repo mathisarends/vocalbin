@@ -26,8 +26,8 @@ from vocalbin.deepgram import (
     TextToSpeech,
     TextToSpeechModel,
 )
-from vocalbin.deepgram import _errors as deepgram_errors
 from vocalbin.deepgram import client as deepgram_client
+from vocalbin.deepgram import errors as deepgram_errors
 from vocalbin.deepgram.tts import client as deepgram_tts_client
 
 
@@ -723,10 +723,11 @@ async def test_deepgram_close_during_connect_releases_the_late_socket() -> None:
     )
     client = Client(sdk_client=cast(Any, sdk))
     opening = asyncio.create_task(client.tts().connect())
-    await entered.wait()
-    closing = asyncio.create_task(client.aclose())
-    release.set()
-    await asyncio.gather(opening, closing)
+    async with asyncio.timeout(5):
+        await entered.wait()
+        closing = asyncio.create_task(client.aclose())
+        release.set()
+        await asyncio.gather(opening, closing)
 
     assert sdk.v1.connection.closed
 
@@ -782,10 +783,10 @@ async def test_deepgram_cancellation_during_text_input_invalidates_the_socket() 
     tts = client.tts()
     await tts.connect()
     task = asyncio.create_task(collect(tts.stream(text())))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(task, timeout=5)
     assert connection.closed
     await client.aclose()
 
@@ -865,7 +866,7 @@ async def test_deepgram_rejects_invalid_flush_modes_before_connecting() -> None:
 async def test_deepgram_flushes_respect_the_rolling_provider_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from vocalbin.deepgram.tts import _connection
+    from vocalbin.deepgram.tts import connection as connection_module
 
     now = [10.0]
     waits: list[float] = []
@@ -875,8 +876,8 @@ async def test_deepgram_flushes_respect_the_rolling_provider_limit(
         now[0] += delay
         await asyncio.sleep(0)
 
-    monkeypatch.setattr(_connection, "monotonic", lambda: now[0])
-    monkeypatch.setattr(_connection, "sleep", sleep)
+    monkeypatch.setattr(connection_module, "monotonic", lambda: now[0])
+    monkeypatch.setattr(connection_module, "sleep", sleep)
     connection = FlushingConnection()
     tts = make_tts(FakeSdk(connection), flush_on="chunk")
 

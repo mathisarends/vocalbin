@@ -3,7 +3,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from examples.openai.realtime._terminal import RealtimeTerminal
+from examples.openai.realtime.terminal import RealtimeTerminal
 from vocalbin.openai.realtime import Translator, events
 
 load_dotenv()

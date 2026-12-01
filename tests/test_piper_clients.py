@@ -383,7 +383,7 @@ async def test_stopping_piper_stream_keeps_event_loop_responsive(
             await asyncio.sleep(0)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await task
+                await asyncio.wait_for(task, timeout=5)
         else:
             await stream.aclose()
         assert callback_ran

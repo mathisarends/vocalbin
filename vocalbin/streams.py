@@ -52,6 +52,17 @@ class Stream[T]:
         finally:
             self._consumer = None
 
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
     def cancel(self) -> None:
         """Stop the stream from any task, discarding output not yet consumed."""
         if self._cancelled:
@@ -68,17 +79,6 @@ class Stream[T]:
         # An interrupted consumer closes the source from its own task.
         if self._consumer is None:
             await self._source.aclose()
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        await self.aclose()
 
 
 class SpeechStream(Stream[bytes]):
