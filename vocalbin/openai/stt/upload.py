@@ -64,6 +64,7 @@ async def transcribe_file(
     params: dict[str, Any],
     *,
     response_format: SpeechToTextFormat,
+    filename: str | None,
 ) -> _TranscriptionResult:
     fields = {key: value for key, value in params.items() if key != "extra_body"}
     fields.update(params.get("extra_body", {}))
@@ -84,7 +85,7 @@ async def transcribe_file(
             "POST",
             _TRANSCRIPTIONS_PATH,
             data=form,
-            files={"file": (path.name, audio)},
+            files={"file": (filename if filename is not None else path.name, audio)},
         )
         # The SDK recognizes lowercase multipart/form-data as a request to
         # encode the form itself. This case-insensitive media type carries

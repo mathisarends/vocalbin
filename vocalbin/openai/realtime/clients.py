@@ -16,6 +16,7 @@ from vocalbin.openai.realtime.base import (
     RealtimeSessionSpec,
 )
 from vocalbin.openai.realtime.events import (
+    Error,
     SessionConnected,
     TranscriptionEvent,
     TranslationEvent,
@@ -24,6 +25,7 @@ from vocalbin.openai.realtime.messages import (
     RealtimeClientMessage,
     RealtimeSessionUpdate,
     RealtimeTranscriptionAudioClear,
+    RealtimeTranscriptionAudioCommit,
     RealtimeTranscriptionSessionUpdate,
     RealtimeTranslationSessionUpdate,
 )
@@ -36,6 +38,8 @@ from vocalbin.openai.realtime.models import (
     TranslationOptions,
 )
 from vocalbin.openai.realtime.resampling import _MicrophoneResampler
+
+_FINAL_COMMIT_ID = "vocalbin-final-commit"
 
 
 async def _connect_websocket(url: str, headers: dict[str, str]) -> Any:
@@ -309,6 +313,7 @@ class Transcriber(
         resolved_provider = _resolve_provider(provider, api_key, safety_identifier)
         self._pending_transcriptions: set[str] = set()
         self._input_cleared = False
+        self._has_pending_audio = False
         super().__init__(
             spec=TRANSCRIPTION_SPEC,
             session_update=RealtimeTranscriptionSessionUpdate.from_config(self.options),
@@ -326,7 +331,19 @@ class Transcriber(
                     "Cannot flush after the realtime session has closed."
                 )
             await self._drain_resampler()
-            await self._connection.send(self._spec.input_finished())
+            await self._commit_audio()
+
+    async def _send_chunk(self, chunk: bytes) -> None:
+        if chunk:
+            await super()._send_chunk(chunk)
+            self._has_pending_audio = True
+
+    async def _commit_audio(self, *, event_id: str | None = None) -> None:
+        if self._has_pending_audio:
+            await self._connection.send(
+                RealtimeTranscriptionAudioCommit(event_id=event_id)
+            )
+            self._has_pending_audio = False
 
     def _parse_event(self, payload: dict[str, Any]) -> TranscriptionEvent | None:
         match payload.get("type"):
@@ -338,7 +355,15 @@ class Transcriber(
                 self._pending_transcriptions.discard(payload["item_id"])
             case "conversation.item.input_audio_transcription.failed":
                 raise RuntimeError(payload["error"]["message"])
-        return self._spec.parse_event(payload)
+        event = self._spec.parse_event(payload)
+        # Server-side VAD can commit before the final manual commit arrives.
+        if (
+            isinstance(event, Error)
+            and event.error.event_id == _FINAL_COMMIT_ID
+            and event.error.code == "input_audio_buffer_commit_empty"
+        ):
+            return None
+        return event
 
     def _is_final_event(self, event: TranscriptionEvent | None) -> bool:
         return (
@@ -348,7 +373,8 @@ class Transcriber(
         )
 
     async def _finish_input(self) -> None:
-        await super()._finish_input()
+        event_id = _FINAL_COMMIT_ID if self.options.turn_detection is not None else None
+        await self._commit_audio(event_id=event_id)
         # The clear acknowledgement is a barrier after the final commit. Drain
         # every committed item, whose transcription may complete out of order.
         await self._connection.send(RealtimeTranscriptionAudioClear())

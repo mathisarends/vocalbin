@@ -125,6 +125,11 @@ class _SocketPool:
     async def _open(self, socket: _WarmSocket) -> AsyncV1SocketClient:
         async with self._lifecycle_lock:
             self._check_open()
+            if socket.connection is not None:
+                # The SDK keeps the connection object after its peer closes it.
+                websocket = getattr(socket.connection, "_websocket", None)
+                if websocket is not None and websocket.state.name != "OPEN":
+                    await socket.close()
             if socket.connection is None:
                 manager = self._sdk.speak.v1.connect(**socket.params)
                 socket.connection = await manager.__aenter__()

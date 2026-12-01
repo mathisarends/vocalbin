@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from copy import copy
+from copy import copy, deepcopy
 from typing import Any, Self
 
 from pydantic import BaseModel
@@ -20,12 +20,12 @@ class OptionsHandle[ClientT, ConfigT: BaseModel]:
     ) -> None:
         self._client = client
         self._config_type = config_type
-        self._options = dict(options)
+        self._options = deepcopy(dict(options))
         self._config = config_type(**self._options)
 
     @property
     def options(self) -> ConfigT:
-        return self._config
+        return self._config.model_copy(deep=True)
 
     def _resolve(self, overrides: Mapping[str, Any]) -> ConfigT:
         if not overrides:
@@ -34,6 +34,6 @@ class OptionsHandle[ClientT, ConfigT: BaseModel]:
 
     def _derive(self, overrides: Mapping[str, Any]) -> Self:
         derived = copy(self)
-        derived._options = {**self._options, **overrides}
+        derived._options = {**self._options, **deepcopy(dict(overrides))}
         derived._config = self._config_type(**derived._options)
         return derived

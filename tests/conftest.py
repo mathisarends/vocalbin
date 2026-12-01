@@ -2,11 +2,11 @@ import sys
 from types import SimpleNamespace
 from typing import Any
 
+import httpx2
 import pytest
 
-# CI installs no provider extras. These fixtures hand out the SDK's own error
-# class when the SDK is installed and otherwise register a stand-in under the
-# SDK's module name, so error translation is exercised in both environments.
+# Use the SDK's error classes when installed and stand-ins when running the
+# suite without provider extras.
 
 
 class _StandInCartesiaError(Exception):
@@ -50,8 +50,7 @@ def cartesia_error(monkeypatch: pytest.MonkeyPatch) -> type[Exception]:
     return CartesiaError
 
 
-# Deepgram's translation imports both error classes together, so its API error
-# is only catchable once the WebSocket one resolves as well.
+# Deepgram loads its SDK and transport errors together.
 @pytest.fixture
 def deepgram_api_error(
     monkeypatch: pytest.MonkeyPatch, websocket_exception: type[Exception]
@@ -59,6 +58,9 @@ def deepgram_api_error(
     try:
         from deepgram.core.api_error import ApiError
     except ImportError:
+        monkeypatch.setitem(
+            sys.modules, "httpx", SimpleNamespace(TransportError=httpx2.TransportError)
+        )
         monkeypatch.setitem(
             sys.modules,
             "deepgram.core.api_error",

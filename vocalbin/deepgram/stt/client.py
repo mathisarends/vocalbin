@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Self, Unpack, cast
@@ -40,7 +40,7 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
         async with _audio_request(audio) as request:
             with translate_errors(SpeechToTextError):
                 result = await self._client.sdk.listen.v1.media.transcribe_file(
-                    request=request, **params
+                    request=cast("bytes | AsyncIterator[bytes]", request), **params
                 )
         return _to_transcript(result)
 
@@ -51,7 +51,7 @@ _FILE_CHUNK_SIZE = 64 * 1024
 @asynccontextmanager
 async def _audio_request(
     audio: bytes | str | Path,
-) -> AsyncGenerator[bytes | AsyncIterator[bytes]]:
+) -> AsyncGenerator[bytes | AsyncIterable[bytes]]:
     if isinstance(audio, bytes):
         if not audio:
             raise ValueError("audio must not be empty")
@@ -68,19 +68,21 @@ async def _audio_request(
         audio_file = await opening
         await asyncio.to_thread(audio_file.close)
         raise
-    chunks = _file_chunks(audio_file)
     try:
-        yield chunks
+        yield _FileUpload(audio_file)
     finally:
-        try:
-            await chunks.aclose()
-        finally:
-            await asyncio.to_thread(audio_file.close)
+        await asyncio.to_thread(audio_file.close)
 
 
-async def _file_chunks(audio_file: BinaryIO) -> AsyncGenerator[bytes]:
-    while chunk := await asyncio.to_thread(audio_file.read, _FILE_CHUNK_SIZE):
-        yield chunk
+class _FileUpload(AsyncIterable[bytes]):
+    def __init__(self, audio_file: BinaryIO) -> None:
+        self._audio_file = audio_file
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        # Deepgram retries with the same body, which HTTPX iterates again.
+        await asyncio.to_thread(self._audio_file.seek, 0)
+        while chunk := await asyncio.to_thread(self._audio_file.read, _FILE_CHUNK_SIZE):
+            yield chunk
 
 
 def _to_transcript(result: MediaTranscribeResponse) -> Transcript:

@@ -30,28 +30,33 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
         self,
         audio: bytes | str | Path,
         *,
-        filename: str = "utterance.wav",
+        filename: str | None = None,
         **overrides: Unpack[SpeechToTextOptions],
     ) -> Transcript:
         config = self._resolve(overrides)
         params = config.model_dump(exclude_none=True, mode="json")
         sdk = self._client.sdk
+        if filename is not None and not filename.strip():
+            raise ValueError("filename must not be blank")
 
         with translate_errors(SpeechToTextError):
             if isinstance(audio, bytes):
                 if not audio:
                     raise ValueError("audio must not be empty")
-                if not filename.strip():
-                    raise ValueError("filename must not be blank")
+                upload_name = filename if filename is not None else "utterance.wav"
                 result = cast(
                     TranscriptionResult,
                     await sdk.audio.transcriptions.create(
-                        file=(filename, audio), **params
+                        file=(upload_name, audio), **params
                     ),
                 )
             else:
                 result = await transcribe_file(
-                    sdk, Path(audio), params, response_format=config.response_format
+                    sdk,
+                    Path(audio),
+                    params,
+                    response_format=config.response_format,
+                    filename=filename,
                 )
 
         if isinstance(result, str):

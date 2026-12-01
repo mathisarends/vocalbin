@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
 This release redesigns the public API around one shape for every provider.
 It is a breaking change; the table below maps the old calls to the new ones.
 
@@ -92,6 +94,15 @@ It is a breaking change; the table below maps the old calls to the new ones.
 
 ### Fixed
 
+- Cancelling a speech stream releases its request even while playback is paused.
+  Awaiting `aclose()` from another task waits for cleanup to finish.
+- Deepgram resends the full file on transcription retries, reports REST transport
+  failures as speech errors, and replaces closed TTS sockets before reusing them.
+- Handles keep list and dictionary options isolated from caller mutations.
+- ElevenLabs reports WAV output as `audio/wav` and rejects WAV for `stream()`.
+- OpenAI transcription applies `filename=` to path uploads as well as bytes.
+- OpenAI Realtime skips an empty final commit after `flush()` and handles a final
+  commit that races with server-side turn detection.
 - Realtime `Transcriber` and `Translator` now use the supplied `audio_input`
   even when it evaluates to false. Omit it or pass `None` to use the microphone.
 
@@ -142,5 +153,6 @@ It is a breaking change; the table below maps the old calls to the new ones.
 
 [Changes since v0.7.0](https://github.com/mathisarends/vocalbin/compare/v0.7.0...v0.8.0).
 
-[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.8.0

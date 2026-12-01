@@ -660,6 +660,31 @@ async def test_deepgram_connect_reuses_the_socket_across_requests() -> None:
         await tts.connect()
 
 
+async def test_deepgram_connect_replaces_a_closed_socket() -> None:
+    sdk = FakeSdk()
+    connections: list[FakeConnection] = []
+
+    def connect(**params: Any) -> FakeManager:
+        sdk.v1.calls.append(params)
+        connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
+        connection._websocket = SimpleNamespace(state=SimpleNamespace(name="OPEN"))
+        connections.append(connection)
+        return FakeManager(connection)
+
+    sdk.v1.connect = connect  # type: ignore[method-assign]
+    async with Client(sdk_client=cast(Any, sdk)) as client:
+        tts = client.tts()
+        await tts.connect()
+        await tts.connect()
+        assert len(connections) == 1
+        connections[0]._websocket.state.name = "CLOSED"
+        await tts.connect()
+        assert await collect(tts.stream("Moin")) == [b"audio"]
+
+    assert len(connections) == 2
+    assert connections[0].closed and connections[1].closed
+
+
 async def test_deepgram_warm_sockets_serve_only_their_own_options() -> None:
     sdk = FakeSdk()
     connections: list[FakeConnection] = []

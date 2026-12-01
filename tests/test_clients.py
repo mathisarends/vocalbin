@@ -476,11 +476,14 @@ async def test_openai_path_upload_keeps_plain_text_response(tmp_path: Path) -> N
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         assert b'name="response_format"\r\n\r\ntext\r\n' in request.content
+        assert b'name="file"; filename="memo.wav"' in request.content
         return httpx2.Response(200, text="plain transcript")
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
         stt = Client(sdk_client=AsyncOpenAI(api_key="local", http_client=http)).stt()
-        result = await stt.transcribe(path, response_format=SpeechToTextFormat.TEXT)
+        result = await stt.transcribe(
+            path, filename="memo.wav", response_format=SpeechToTextFormat.TEXT
+        )
 
     assert result.text == result.raw == "plain transcript"
 

@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextvars import ContextVar
 
 import pytest
 
@@ -45,6 +46,23 @@ async def test_stream_context_closes_the_source_on_early_exit() -> None:
     assert source.closed
 
 
+async def test_context_exit_closes_the_source_in_its_reading_context() -> None:
+    scope = ContextVar("scope", default="outside")
+
+    async def source() -> AsyncGenerator[bytes]:
+        token = scope.set("inside")
+        try:
+            yield b"audio"
+        finally:
+            scope.reset(token)
+
+    async with Stream(source()) as stream:
+        assert await anext(stream) == b"audio"
+        assert scope.get() == "inside"
+
+    assert scope.get() == "outside"
+
+
 async def test_cancel_before_the_next_item_ends_the_stream() -> None:
     source = Source(b"a", b"b")
     stream = Stream(source.generate())
@@ -55,6 +73,87 @@ async def test_cancel_before_the_next_item_ends_the_stream() -> None:
 
     assert [item async for item in stream] == []
     assert source.closed
+
+
+async def test_cancel_closes_the_request_while_playback_is_paused() -> None:
+    playing = asyncio.Event()
+    finish_playback = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def source() -> AsyncGenerator[bytes]:
+        try:
+            yield b"first"
+            yield b"second"
+        finally:
+            closed.set()
+
+    async def play() -> list[bytes]:
+        async with stream:
+            chunks = []
+            async for chunk in stream:
+                chunks.append(chunk)
+                playing.set()
+                await finish_playback.wait()
+        return chunks
+
+    stream = SpeechStream(source(), PCM)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        playback = tasks.create_task(play())
+        await playing.wait()
+        stream.cancel()
+        await closed.wait()
+        assert not playback.done()
+        finish_playback.set()
+
+    assert playback.result() == [b"first"]
+
+
+async def test_concurrent_reader_cannot_steal_the_active_read() -> None:
+    source = Source(block=True)
+    stream = Stream(source.generate())
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        reader = tasks.create_task(anext(stream, None))
+        await source.waiting.wait()
+        with pytest.raises(RuntimeError, match="already reading"):
+            await anext(stream)
+        await stream.aclose()
+        assert source.closed
+    assert reader.result() is None
+
+
+async def test_cancel_discards_a_chunk_returned_during_interruption() -> None:
+    reading = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def source() -> AsyncGenerator[bytes]:
+        try:
+            reading.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                yield b"late data"
+        finally:
+            closed.set()
+
+    stream = Stream(source())
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        reader = tasks.create_task(anext(stream, None))
+        await reading.wait()
+        await stream.aclose()
+        assert closed.is_set()
+    assert reader.result() is None
+
+
+async def test_source_can_close_its_own_stream() -> None:
+    async def source() -> AsyncGenerator[bytes]:
+        await stream.aclose()
+        await asyncio.sleep(0)
+        yield b"late data"
+
+    stream = Stream(source())
+    async with asyncio.timeout(5):
+        assert await anext(stream, None) is None
+        await stream.aclose()
 
 
 async def test_cancel_from_another_task_ends_a_waiting_consumer_cleanly() -> None:
@@ -178,9 +277,10 @@ async def test_session_rejects_text_after_it_finished_or_was_cancelled() -> None
 
     cancelled = SpeechSession(Synthesizer(), PCM)
     cancelled.cancel()
-    with pytest.raises(RuntimeError, match="no longer accepts text"):
-        await cancelled.flush()
-    assert [chunk async for chunk in cancelled] == []
+    async with cancelled:
+        with pytest.raises(RuntimeError, match="no longer accepts text"):
+            await cancelled.flush()
+        assert [chunk async for chunk in cancelled] == []
 
 
 async def test_session_without_context_starts_on_first_read() -> None:
@@ -223,6 +323,23 @@ async def test_session_consumer_cancellation_propagates() -> None:
         consumer.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(consumer, timeout=5)
+
+
+async def test_session_cancel_discards_audio_ready_to_be_delivered() -> None:
+    closed = asyncio.Event()
+
+    async def synthesize(text: AsyncIterator[str | Flush]) -> AsyncGenerator[bytes]:
+        try:
+            assert await anext(text) == "hello"
+            asyncio.get_running_loop().call_soon(session.cancel)
+            yield b"buffered audio"
+        finally:
+            closed.set()
+
+    async with asyncio.timeout(5), SpeechSession(synthesize, PCM) as session:
+        await session.send("hello")
+        assert await anext(session, None) is None
+        await closed.wait()
 
 
 async def test_session_raises_provider_failures_to_the_consumer() -> None:

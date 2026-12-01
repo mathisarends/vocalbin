@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Self, Unpack
 import httpx2
 
 from vocalbin import ports
-from vocalbin.audio import Audio
+from vocalbin.audio import Audio, Container
 from vocalbin.elevenlabs.errors import translate_errors
 from vocalbin.elevenlabs.tts.models import TextToSpeechConfig, TextToSpeechOptions
 from vocalbin.errors import TextToSpeechError
@@ -39,8 +39,11 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> SpeechStream:
         config = self._resolve(overrides)
+        format = config.audio_format
+        if format.container is Container.WAV:
+            raise ValueError("ElevenLabs streaming does not support WAV output.")
         request = self._request(text, config, streaming=True)
-        return SpeechStream(self._stream(request), config.audio_format)
+        return SpeechStream(self._stream(request), format)
 
     async def _stream(self, request: httpx2.Request) -> AsyncGenerator[bytes]:
         with translate_errors(TextToSpeechError):

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from vocalbin import (
     AudioFormat,
+    Container,
     Encoding,
     SpeechToTextError,
     TextToSpeechError,
@@ -85,7 +86,7 @@ def test_text_to_speech_requires_a_valid_voice() -> None:
         (OutputFormat.ULAW_8000, AudioFormat(Encoding.MULAW, 8000)),
         ("alaw_8000", AudioFormat(Encoding.ALAW, 8000)),
         ("opus_48000_64", AudioFormat(Encoding.OPUS, 48000)),
-        ("wav_44100", AudioFormat("wav", 44100)),
+        ("wav_44100", AudioFormat(Encoding.PCM_S16LE, 44100, container=Container.WAV)),
         ("future", AudioFormat("future")),
     ],
 )
@@ -95,6 +96,23 @@ def test_output_formats_describe_their_audio(
     config = TextToSpeechConfig(voice_id="voice", output_format=output_format)
 
     assert config.audio_format == audio_format
+
+
+async def test_wav_is_described_for_generate_and_rejected_for_streaming() -> None:
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.params["output_format"] == "wav_24000"
+        assert request.url.path == "/v1/text-to-speech/voice"
+        return httpx2.Response(200, content=b"RIFF")
+
+    async with http_client(handle) as http:
+        tts = Client(http_client=http).tts(voice_id="voice", output_format="wav_24000")
+        audio = await tts.generate("Hi")
+        with pytest.raises(ValueError, match="streaming does not support WAV"):
+            tts.stream("Hi")
+
+    assert audio.data == b"RIFF"
+    assert audio.content_type == "audio/wav"
+    assert audio.format.container is Container.WAV
 
 
 async def test_generate() -> None:
