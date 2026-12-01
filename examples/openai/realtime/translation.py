@@ -4,7 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from examples.openai.realtime._terminal import RealtimeTerminal
-from vocalbin.openai.realtime import TranslatorBuilder, events
+from vocalbin.openai.realtime import Translator, events
 
 load_dotenv()
 
@@ -13,7 +13,7 @@ OUTPUT_PATH = OUTPUT_DIR / "realtime-translation.pcm"
 
 
 async def main() -> None:
-    translator = TranslatorBuilder().target_language("en").build()
+    translator = Translator(target_language="en")
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     source_text = ""
     target_text = ""

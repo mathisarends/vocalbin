@@ -75,8 +75,17 @@ def openai_handles_are_ports(
     return tts, stt
 
 
-def realtime_calls(transcriber: realtime.Transcriber) -> None:
+def realtime_calls(provider: realtime.Provider) -> None:
+    transcriber = realtime.Transcriber(
+        model="gpt-4o-transcribe",
+        turn_detection=realtime.SemanticVadConfig(eagerness="low"),
+        provider=provider,
+    )
     assert_type(transcriber.stream(), AsyncIterator[realtime.events.TranscriptionEvent])
+    assert_type(transcriber.options, realtime.TranscriptionConfig)
+    translator = realtime.Translator(target_language="en", provider=provider)
+    assert_type(translator.stream(), AsyncIterator[realtime.events.TranslationEvent])
+    assert_type(translator.options, realtime.TranslationConfig)
 
 
 async def capability_calls(

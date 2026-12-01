@@ -4,7 +4,7 @@ import json
 import sys
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -17,11 +17,7 @@ from vocalbin.openai.realtime import (
     SemanticVadConfig,
     SessionType,
     Transcriber,
-    TranscriberBuilder,
-    TranscriptionConfig,
-    TranslationConfig,
     Translator,
-    TranslatorBuilder,
     events,
     ports,
 )
@@ -96,88 +92,68 @@ def install_connection(
     monkeypatch.setattr(realtime_module, "_connect_websocket", connect)
 
 
-def test_realtime_transcription_builder_configures_service() -> None:
-    provider = DummyProvider()
+def test_realtime_transcriber_takes_its_options_as_keywords() -> None:
     audio_input = AudioStreamInput(chunks())
-    builder = TranscriberBuilder()
 
-    assert isinstance(builder, TranscriberBuilder)
-
-    service = (
-        builder.model("gpt-4o-transcribe")
-        .language(" de ")
-        .noise_reduction(None)
-        .semantic_vad("high")
-        .include_logprobs()
-        .audio_input(audio_input)
-        .provider(provider)
-        .build()
+    service = Transcriber(
+        model="gpt-4o-transcribe",
+        language=" de ",
+        noise_reduction=None,
+        turn_detection=SemanticVadConfig(eagerness="high"),
+        include_logprobs=True,
+        audio_input=audio_input,
+        provider=DummyProvider(),
     )
 
-    assert service.config.language == "de"
-    assert service.config.noise_reduction is None
-    assert service.config.turn_detection == SemanticVadConfig(eagerness="high")
-    assert service.config.include_logprobs is True
+    assert service.options.language == "de"
+    assert service.options.noise_reduction is None
+    assert service.options.turn_detection == SemanticVadConfig(eagerness="high")
+    assert service.options.include_logprobs is True
     assert service._audio_input is audio_input
 
-    default_builder = TranscriberBuilder()
-    default_service = (
-        default_builder.model("gpt-realtime-whisper")
-        .delay("high")
-        .turn_detection(None)
-        .include_logprobs(False)
-        .api_key("key")
-        .safety_identifier("user-1")
-        .build()
+    default_service = Transcriber(
+        delay="high", api_key="key", safety_identifier="user-1"
     )
 
-    assert default_service.config.delay == "high"
-    assert default_service.config.turn_detection is None
+    assert default_service.options.model == "gpt-realtime-whisper"
+    assert default_service.options.delay == "high"
+    assert default_service.options.turn_detection is None
     assert default_service._connection._provider.build_headers() == {
         "Authorization": "Bearer key",
         "OpenAI-Safety-Identifier": "user-1",
     }
 
 
-def test_realtime_translation_builder_configures_service() -> None:
-    provider = DummyProvider()
+def test_realtime_translator_takes_its_options_as_keywords() -> None:
     audio_input = AudioStreamInput(chunks())
-    builder = TranslatorBuilder()
 
-    assert isinstance(builder, TranslatorBuilder)
-
-    service = (
-        builder.model("gpt-realtime-translate")
-        .target_language("de")
-        .noise_reduction(None)
-        .include_source_transcript(False)
-        .audio_input(audio_input)
-        .provider(provider)
-        .build()
+    service = Translator(
+        target_language="de",
+        noise_reduction=None,
+        include_source_transcript=False,
+        audio_input=audio_input,
+        provider=DummyProvider(),
     )
 
-    assert service.config.target_language == "de"
-    assert service.config.noise_reduction is None
-    assert service.config.include_source_transcript is False
+    assert service.options.target_language == "de"
+    assert service.options.noise_reduction is None
+    assert service.options.include_source_transcript is False
     assert service._audio_input is audio_input
 
-    default_service = (
-        TranslatorBuilder()
-        .target_language("fr")
-        .include_source_transcript()
-        .api_key("key")
-        .safety_identifier("user-2")
-        .build()
+    default_service = Translator(
+        target_language="fr", api_key="key", safety_identifier="user-2"
     )
 
-    assert default_service.config.include_source_transcript is True
+    assert default_service.options.include_source_transcript is True
     assert default_service._connection._provider.build_headers() == {
         "Authorization": "Bearer key",
         "OpenAI-Safety-Identifier": "user-2",
     }
 
-    with pytest.raises(ValueError, match="target_language must be configured"):
-        TranslatorBuilder().build()
+    with pytest.raises(ValidationError, match="target_language"):
+        cast(Any, Translator)(provider=DummyProvider())
+    with pytest.raises(ValidationError, match="voice"):
+        cast(Any, Transcriber)(voice="cedar", provider=DummyProvider())
 
 
 def test_openai_realtime_provider_builds_urls_and_headers(
@@ -345,13 +321,11 @@ async def test_realtime_transcriber_streams_and_maps_events(
     )
     install_connection(monkeypatch, connection)
     service = Transcriber(
-        TranscriptionConfig(
-            model="gpt-4o-transcribe",
-            language="de",
-            noise_reduction=None,
-            turn_detection=SemanticVadConfig(eagerness="high"),
-            include_logprobs=True,
-        ),
+        model="gpt-4o-transcribe",
+        language="de",
+        noise_reduction=None,
+        turn_detection=SemanticVadConfig(eagerness="high"),
+        include_logprobs=True,
         audio_input=AudioStreamInput(chunks(b"", b"pcm")),
         provider=DummyProvider(),
     )
@@ -437,11 +411,9 @@ async def test_realtime_translator_streams_audio_and_transcripts(
     )
     install_connection(monkeypatch, connection)
     service = Translator(
-        TranslationConfig(
-            target_language="de",
-            noise_reduction=None,
-            include_source_transcript=False,
-        ),
+        target_language="de",
+        noise_reduction=None,
+        include_source_transcript=False,
         audio_input=AudioStreamInput(chunks(b"pcm")),
         provider=DummyProvider(),
     )
@@ -555,7 +527,7 @@ async def test_sender_errors_are_raised_by_event_stream(
     connection = FakeConnection(wait_until_closed=True)
     install_connection(monkeypatch, connection)
     service = Translator(
-        TranslationConfig(target_language="fr"),
+        target_language="fr",
         audio_input=AudioStreamInput(broken_source()),
         provider=DummyProvider(),
     )
@@ -612,11 +584,7 @@ async def test_context_manager_and_default_realtime_components(
     monkeypatch.setenv("OPENAI_API_KEY", "key")
     transcriber = Transcriber(api_key="key")
     translator = Translator(
-        TranslationConfig(
-            target_language="es",
-            noise_reduction="near_field",
-        ),
-        api_key="key",
+        target_language="es", noise_reduction="near_field", api_key="key"
     )
 
     assert isinstance(transcriber._audio_input, MicrophoneInput)
@@ -646,7 +614,7 @@ def test_provider_and_credentials_are_mutually_exclusive() -> None:
 
     with pytest.raises(ValueError, match="either 'provider'"):
         Translator(
-            TranslationConfig(target_language="en"),
+            target_language="en",
             provider=DummyProvider(),
             safety_identifier="user",
         )
@@ -902,7 +870,7 @@ async def test_realtime_resamples_microphone_before_finishing(
     install_connection(monkeypatch, connection)
     if translation:
         session = Translator(
-            TranslationConfig(target_language="fr"),
+            target_language="fr",
             audio_input=microphone,
             provider=DummyProvider(),
         )
