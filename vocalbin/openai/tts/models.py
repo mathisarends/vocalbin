@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Self
+from typing import Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -35,8 +35,16 @@ class TextToSpeechFormat(StrEnum):
     PCM = "pcm"
 
 
+class TextToSpeechOptions(TypedDict, total=False):
+    model: TextToSpeechModel | str
+    voice: TextToSpeechVoice | str
+    response_format: TextToSpeechFormat
+    instructions: str | None
+    speed: float | None
+
+
 class TextToSpeechConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: TextToSpeechModel | str = TextToSpeechModel.GPT_4O_MINI_TTS
     voice: TextToSpeechVoice | str = TextToSpeechVoice.MARIN
@@ -63,11 +71,3 @@ class TextToSpeechConfig(BaseModel):
         if self.model in legacy_models and self.instructions is not None:
             raise ValueError(f"{self.model} does not support instructions")
         return self
-
-
-class TextToSpeechResponse(BaseModel):
-    audio: bytes
-    model: TextToSpeechModel | str
-    voice: TextToSpeechVoice | str
-    response_format: TextToSpeechFormat
-    content_type: str

@@ -36,21 +36,13 @@ def test_credentials_require_cartesia_api_key(monkeypatch: pytest.MonkeyPatch) -
 
 async def test_client_uses_environment_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
-    service = openai.SpeechToText()
-
-    try:
-        assert service.client.api_key == "environment-key"
-    finally:
-        await service.aclose()
+    async with openai.Client() as client:
+        assert client.sdk.api_key == "environment-key"
 
 
 async def test_explicit_api_key_takes_precedence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
-    service = openai.SpeechToText(api_key="explicit-key")
-
-    try:
-        assert service.client.api_key == "explicit-key"
-    finally:
-        await service.aclose()
+    async with openai.Client(api_key="explicit-key") as client:
+        assert client.sdk.api_key == "explicit-key"

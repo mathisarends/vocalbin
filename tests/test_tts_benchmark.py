@@ -39,6 +39,11 @@ class FakeService(AsyncClosable, Connectable):
             self.stream_closed = True
 
 
+def fake_service() -> bench.Service:
+    service = FakeService()
+    return bench.Service(service, service)
+
+
 async def test_benchmark_times_the_first_audio_and_drains_the_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -75,10 +80,10 @@ async def test_benchmark_reports_text_availability_separately(
 async def test_benchmark_separates_new_clients_and_preconnected_reuse() -> None:
     clients: list[FakeService] = []
 
-    def build() -> FakeService:
+    def build() -> bench.Service:
         service = FakeService()
         clients.append(service)
-        return service
+        return bench.Service(service, service)
 
     report = await bench.benchmark(bench.Options("fake", runs=3, warmup=2), build)
     assert len(clients) == 4
@@ -102,7 +107,10 @@ async def test_benchmark_closes_clients_after_failed_measurements(mode: str) -> 
 
     service = BrokenService()
     with pytest.raises(RuntimeError, match="failed"):
-        await bench.benchmark(bench.Options("fake", mode=mode, runs=1), lambda: service)
+        await bench.benchmark(
+            bench.Options("fake", mode=mode, runs=1),
+            lambda: bench.Service(service, service),
+        )
     assert service.closed
     assert service.stream_closed
 
@@ -186,7 +194,14 @@ def test_benchmark_builds_the_selected_provider_with_streaming_settings(
     import importlib
 
     module = importlib.import_module(f"vocalbin.{provider}")
-    calls = []
+    calls: list[dict[str, object]] = []
+
+    class RecordingClient:
+        def tts(self, **kwargs: object) -> dict[str, object]:
+            calls.append(kwargs)
+            return kwargs
+
+    monkeypatch.setattr(module, "Client", RecordingClient, raising=False)
     monkeypatch.setattr(
         module, "TextToSpeech", lambda **kwargs: calls.append(kwargs) or kwargs
     )
@@ -196,8 +211,8 @@ def test_benchmark_builds_the_selected_provider_with_streaming_settings(
         voice="voice-id",
         model_path="voice.onnx",
     )
-    settings = bench.create_service(options)
-    assert expected in settings
+    service = bench.create_service(options)
+    assert expected in service.tts
     assert len(calls) == 1
 
 
@@ -229,7 +244,7 @@ async def test_benchmark_paces_flushes_outside_the_measured_requests(
     options = bench.Options(
         "deepgram", mode="warm", runs=2, warmup=1, text_chunks=("First.", "Second.")
     )
-    report = await bench.benchmark(options, FakeService)
+    report = await bench.benchmark(options, fake_service)
     assert report["request_pause_ms"] == 6200
     assert pauses == [6.2, 6.2]
 
@@ -250,11 +265,11 @@ async def test_benchmark_releases_cold_services_before_constructing_the_next() -
 
     references: list[weakref.ReferenceType[FakeService]] = []
 
-    def build() -> FakeService:
+    def build() -> bench.Service:
         assert all(reference() is None for reference in references)
         service = FakeService()
         references.append(weakref.ref(service))
-        return service
+        return bench.Service(service, service)
 
     await bench.benchmark(bench.Options("fake", runs=2, mode="both"), build)
     assert all(reference() is None for reference in references)

@@ -3,9 +3,14 @@ from contextlib import aclosing
 from typing import assert_type
 
 from vocalbin import (
-    RESET,
     AsyncClosable,
+    Audio,
+    AudioFormat,
     Connectable,
+    SpeechStream,
+    SpeechToText,
+    TextToSpeech,
+    Transcript,
     cartesia,
     deepgram,
     openai,
@@ -34,13 +39,36 @@ async def speech_calls(
     async for chunk in cartesia_tts.stream_incremental(text, speed=1.1):
         assert_type(chunk, bytes)
     assert_type(await deepgram_stt.transcribe(b"audio"), deepgram.SpeechToTextResponse)
-    assert_type(
-        await openai_tts.generate("Hallo", instructions=RESET),
-        openai.TextToSpeechResponse,
-    )
-    async for chunk in openai_tts.stream("Hallo", instructions=RESET):
-        assert_type(chunk, bytes)
+    assert_type(await openai_tts.generate("Hallo", instructions=None), Audio)
+    assert_type(openai_tts.with_options(speed=1.1), openai.TextToSpeech)
+    async with openai_tts.stream("Hallo", voice="cedar") as speech:
+        assert_type(speech, SpeechStream)
+        assert_type(speech.format, AudioFormat)
+        async for chunk in speech:
+            assert_type(chunk, bytes)
+        assert_type(await speech.read(), Audio)
     assert_type(await piper_tts.generate("Hallo"), piper.TextToSpeechResponse)
+
+
+async def openai_client_calls(client: openai.Client) -> None:
+    assert_type(client.tts(voice="cedar", speed=1.1), openai.TextToSpeech)
+    stt = client.stt(language="de")
+    assert_type(stt, openai.SpeechToText)
+    assert_type(await stt.transcribe(b"audio", prompt="names"), Transcript)
+    closable: AsyncClosable = client
+    assert_type(closable, AsyncClosable)
+
+
+async def provider_neutral_calls(tts: TextToSpeech, stt: SpeechToText) -> None:
+    assert_type(await tts.generate("Hallo"), Audio)
+    assert_type(tts.stream("Hallo"), SpeechStream)
+    assert_type(await stt.transcribe(b"audio"), Transcript)
+
+
+def openai_handles_are_ports(
+    tts: openai.TextToSpeech, stt: openai.SpeechToText
+) -> tuple[TextToSpeech, SpeechToText]:
+    return tts, stt
 
 
 def realtime_calls(transcriber: realtime.Transcriber) -> None:

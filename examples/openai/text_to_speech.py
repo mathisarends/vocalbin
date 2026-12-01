@@ -13,6 +13,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from vocalbin.openai import (
+    Client,
     TextToSpeech,
     TextToSpeechFormat,
     TextToSpeechModel,
@@ -37,64 +38,67 @@ LEGACY_VOICES = [
 ]
 
 
-async def basic() -> None:
+async def basic(tts: TextToSpeech) -> None:
     """Defaults: gpt-4o-mini-tts, voice 'marin', mp3."""
-    async with TextToSpeech() as tts:
-        response = await tts.generate("Hallo aus vocalbin!")
-    _save(response.audio, "basic.mp3")
-    print(f"basic: {len(response.audio)} bytes, {response.content_type}")
+    audio = await tts.generate("Hallo aus vocalbin!")
+    _save(audio.data, "basic.mp3")
+    print(f"basic: {len(audio.data)} bytes, {audio.content_type}")
 
 
-async def with_instructions_and_speed() -> None:
-    """gpt-4o-mini-tts supports free-form voice instructions and a speed factor."""
-    async with TextToSpeech() as tts:
-        response = await tts.generate(
-            "Diese Stimme klingt ruhig, freundlich und ein wenig langsamer.",
-            model=TextToSpeechModel.GPT_4O_MINI_TTS,
-            voice=TextToSpeechVoice.CEDAR,
-            instructions="Sprich ruhig, warm und mit leichter Betonung.",
-            speed=0.9,
-        )
-    _save(response.audio, "instructions_speed.mp3")
-    print(f"instructions+speed: {len(response.audio)} bytes")
+async def with_instructions_and_speed(tts: TextToSpeech) -> None:
+    """A derived handle keeps its options for every later call."""
+    calm = tts.with_options(
+        voice=TextToSpeechVoice.CEDAR,
+        instructions="Sprich ruhig, warm und mit leichter Betonung.",
+        speed=0.9,
+    )
+    audio = await calm.generate(
+        "Diese Stimme klingt ruhig, freundlich und ein wenig langsamer."
+    )
+    _save(audio.data, "instructions_speed.mp3")
+    print(f"instructions+speed: {len(audio.data)} bytes")
 
 
-async def every_format() -> None:
+async def every_format(tts: TextToSpeech) -> None:
     """gpt-4o-mini-tts can emit every supported container/codec."""
-    async with TextToSpeech() as tts:
-        for fmt in TextToSpeechFormat:
-            response = await tts.generate(
-                f"Dies ist das Format {fmt.value}.",
-                response_format=fmt,
-            )
-            _save(response.audio, f"format_{fmt.value}.{fmt.value}")
-            print(f"format {fmt.value}: {response.content_type}")
+    for fmt in TextToSpeechFormat:
+        audio = await tts.generate(
+            f"Dies ist das Format {fmt.value}.", response_format=fmt
+        )
+        _save(audio.data, f"format_{fmt.value}.{fmt.value}")
+        print(f"format {fmt.value}: {audio.format}")
 
 
-async def every_voice() -> None:
+async def every_voice(tts: TextToSpeech) -> None:
     """gpt-4o-mini-tts accepts every voice in the enum."""
-    async with TextToSpeech() as tts:
-        for voice in TextToSpeechVoice:
-            response = await tts.generate(
-                f"Das ist die Stimme {voice.value}.",
-                voice=voice,
-            )
-            _save(response.audio, f"voice_{voice.value}.mp3")
-            print(f"voice {voice.value}: {len(response.audio)} bytes")
+    for voice in TextToSpeechVoice:
+        audio = await tts.generate(f"Das ist die Stimme {voice.value}.", voice=voice)
+        _save(audio.data, f"voice_{voice.value}.mp3")
+        print(f"voice {voice.value}: {len(audio.data)} bytes")
 
 
-async def legacy_models() -> None:
+async def legacy_models(tts: TextToSpeech) -> None:
     """tts-1 and tts-1-hd: legacy voices only, no instructions, speed allowed."""
-    async with TextToSpeech() as tts:
-        for model in (TextToSpeechModel.TTS_1, TextToSpeechModel.TTS_1_HD):
-            response = await tts.generate(
-                "Dies ist ein Legacy-Text-to-Speech-Modell.",
-                model=model,
-                voice=LEGACY_VOICES[0],
-                speed=1.1,
-            )
-            _save(response.audio, f"legacy_{model.value}.mp3")
-            print(f"legacy {model.value}: {len(response.audio)} bytes")
+    for model in (TextToSpeechModel.TTS_1, TextToSpeechModel.TTS_1_HD):
+        audio = await tts.generate(
+            "Dies ist ein Legacy-Text-to-Speech-Modell.",
+            model=model,
+            voice=LEGACY_VOICES[0],
+            speed=1.1,
+        )
+        _save(audio.data, f"legacy_{model.value}.mp3")
+        print(f"legacy {model.value}: {len(audio.data)} bytes")
+
+
+async def streaming(tts: TextToSpeech) -> None:
+    """Raw PCM arrives chunk by chunk; the stream describes its own format."""
+    async with tts.stream(
+        "Dieser Text wird gestreamt.", response_format=TextToSpeechFormat.PCM
+    ) as speech:
+        size = 0
+        async for chunk in speech:
+            size += len(chunk)
+    print(f"streaming: {size} bytes of {speech.format}")
 
 
 def _save(audio: bytes, name: str) -> None:
@@ -103,11 +107,14 @@ def _save(audio: bytes, name: str) -> None:
 
 
 async def main() -> None:
-    await basic()
-    await with_instructions_and_speed()
-    await every_format()
-    await every_voice()
-    await legacy_models()
+    async with Client() as client:
+        tts = client.tts()
+        await basic(tts)
+        await with_instructions_and_speed(tts)
+        await every_format(tts)
+        await every_voice(tts)
+        await legacy_models(tts)
+        await streaming(tts)
 
 
 if __name__ == "__main__":

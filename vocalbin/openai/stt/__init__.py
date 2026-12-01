@@ -3,7 +3,7 @@ from .models import (
     SpeechToTextConfig,
     SpeechToTextFormat,
     SpeechToTextModel,
-    SpeechToTextResponse,
+    SpeechToTextOptions,
     TimestampGranularity,
 )
 
@@ -12,6 +12,6 @@ __all__ = [
     "SpeechToTextConfig",
     "SpeechToTextFormat",
     "SpeechToTextModel",
-    "SpeechToTextResponse",
+    "SpeechToTextOptions",
     "TimestampGranularity",
 ]

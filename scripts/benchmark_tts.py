@@ -14,7 +14,7 @@ from statistics import median
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from vocalbin import Connectable
+from vocalbin import AsyncClosable, Connectable
 
 if TYPE_CHECKING:
     from vocalbin.deepgram import FlushMode
@@ -50,37 +50,49 @@ class Sample:
     audio_bytes: int
 
 
-def create_service(options: Options) -> Any:
+@dataclass(frozen=True)
+class Service:
+    client: AsyncClosable
+    tts: Any
+
+
+def create_service(options: Options) -> Service:
     kwargs: dict[str, Any] = {}
     if options.model is not None:
         kwargs["model"] = options.model
     if options.provider == "openai":
-        from vocalbin.openai import TextToSpeech as OpenAITTS
-        from vocalbin.openai import TextToSpeechFormat
+        from vocalbin import openai
 
         if options.voice is not None:
             kwargs["voice"] = options.voice
-        return OpenAITTS(response_format=TextToSpeechFormat.PCM, **kwargs)
+        client = openai.Client()
+        return Service(
+            client,
+            client.tts(response_format=openai.TextToSpeechFormat.PCM, **kwargs),
+        )
     if options.provider == "cartesia":
         from vocalbin.cartesia import RawOutputFormat
         from vocalbin.cartesia import TextToSpeech as CartesiaTTS
 
-        return CartesiaTTS(
+        cartesia = CartesiaTTS(
             voice_id=options.voice,
             output_format=RawOutputFormat(),
             max_buffer_delay_ms=options.buffer_delay_ms,
             **kwargs,
         )
+        return Service(cartesia, cartesia)
     if options.provider == "deepgram":
         from vocalbin.deepgram import TextToSpeech as DeepgramTTS
 
-        return DeepgramTTS(flush_on=options.flush_on, **kwargs)
+        deepgram = DeepgramTTS(flush_on=options.flush_on, **kwargs)
+        return Service(deepgram, deepgram)
     from vocalbin.piper import TextToSpeech as PiperTTS
 
-    return PiperTTS(model_path=options.model_path)
+    piper = PiperTTS(model_path=options.model_path)
+    return Service(piper, piper)
 
 
-async def measure(service: Any, options: Options) -> Sample:
+async def measure(tts: Any, options: Options) -> Sample:
     first_text_ms = 0.0
     first_audio_ms: float | None = None
     audio_bytes = 0
@@ -107,9 +119,9 @@ async def measure(service: Any, options: Options) -> Sample:
     producer = asyncio.create_task(produce_text()) if options.text_chunks else None
     try:
         stream = (
-            service.stream_incremental(text())
+            getattr(tts, "stream_incremental", tts.stream)(text())
             if options.text_chunks
-            else service.stream(options.text)
+            else tts.stream(options.text)
         )
         async with asyncio.timeout(options.timeout_seconds):
             async with aclosing(stream):
@@ -165,35 +177,35 @@ def request_pause_ms(options: Options) -> int:
 
 
 async def benchmark(
-    options: Options, factory: Callable[[], Any] | None = None
+    options: Options, factory: Callable[[], Service] | None = None
 ) -> dict[str, Any]:
     build = factory if factory is not None else lambda: create_service(options)
     phases: dict[str, Any] = {}
     pause_ms = request_pause_ms(options)
     measured_once = False
 
-    async def take_sample(service: Any) -> Sample:
+    async def take_sample(service: Service) -> Sample:
         nonlocal measured_once
         if measured_once and pause_ms:
             await sleep(pause_ms / 1000)
         measured_once = True
-        return await measure(service, options)
+        return await measure(service.tts, options)
 
     resolved_config: dict[str, Any] | None = None
     for mode in ("cold", "warm") if options.mode == "both" else (options.mode,):
         samples: list[Sample] = []
         setup_ms: list[float] = []
         connect_ms: float | None = None
-        service = None
+        service: Service | None = None
         try:
             if mode == "warm":
                 started = perf_counter()
                 service = build()
                 setup_ms.append((perf_counter() - started) * 1000)
-                if isinstance(service, Connectable):
+                if isinstance(service.tts, Connectable):
                     started = perf_counter()
                     async with asyncio.timeout(options.timeout_seconds):
-                        await service.connect()
+                        await service.tts.connect()
                     connect_ms = (perf_counter() - started) * 1000
                 for _ in range(options.warmup):
                     await take_sample(service)
@@ -202,22 +214,25 @@ async def benchmark(
                     started = perf_counter()
                     service = build()
                     setup_ms.append((perf_counter() - started) * 1000)
+                assert service is not None
                 try:
                     samples.append(await take_sample(service))
-                    config = getattr(service, "default_config", None)
+                    config = getattr(service.tts, "options", None) or getattr(
+                        service.tts, "default_config", None
+                    )
                     if config is not None:
                         resolved_config = config.model_dump(mode="json")
                 finally:
-                    if mode == "cold" and service is not None:
+                    if mode == "cold":
                         closing = service
                         service = None
                         try:
-                            await closing.aclose()
+                            await closing.client.aclose()
                         finally:
                             del closing
         finally:
             if service is not None:
-                await service.aclose()
+                await service.client.aclose()
         phases[mode] = {
             "summary": summarize(samples),
             "samples": [asdict(sample) for sample in samples],

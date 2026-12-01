@@ -12,11 +12,7 @@ import asyncio
 
 from dotenv import load_dotenv
 
-from vocalbin.openai import (
-    SpeechToText,
-    TextToSpeech,
-    TextToSpeechFormat,
-)
+from vocalbin.openai import Client, TextToSpeechFormat
 
 load_dotenv()
 
@@ -25,14 +21,10 @@ TEXT = f"Dies ist ein Round-Trip-Test von {PHRASE}."
 
 
 async def main() -> None:
-    async with TextToSpeech() as tts:
-        spoken = await tts.generate(TEXT, response_format=TextToSpeechFormat.WAV)
-
-    async with SpeechToText() as stt:
-        heard = await stt.transcribe(
-            spoken.audio,
-            filename="round_trip.wav",
-            language="de",
+    async with Client() as client:
+        spoken = await client.tts(response_format=TextToSpeechFormat.WAV).generate(TEXT)
+        heard = await client.stt(language="de").transcribe(
+            spoken.data, filename="round_trip.wav"
         )
 
     print(f"spoken:      {TEXT!r}")
