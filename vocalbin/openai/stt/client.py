@@ -51,7 +51,7 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
                 )
             else:
                 result = await transcribe_file(
-                    sdk, Path(audio), params, config.response_format
+                    sdk, Path(audio), params, response_format=config.response_format
                 )
 
         if isinstance(result, str):

@@ -7,6 +7,7 @@ import httpx2
 
 from vocalbin import ports
 from vocalbin._handles import OptionsHandle
+from vocalbin._text import validate_text
 from vocalbin.audio import Audio
 from vocalbin.elevenlabs._errors import translate_errors
 from vocalbin.elevenlabs.tts.models import TextToSpeechConfig, TextToSpeechOptions
@@ -56,8 +57,7 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
     def _request(
         self, text: str, config: TextToSpeechConfig, *, streaming: bool
     ) -> httpx2.Request:
-        if not text.strip():
-            raise ValueError("text must not be blank")
+        validate_text(text)
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{config.voice_id}"
         return self._client.http.build_request(
             "POST",

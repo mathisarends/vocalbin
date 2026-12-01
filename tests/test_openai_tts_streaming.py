@@ -71,10 +71,10 @@ async def test_openai_tts_stream_closes_response_on_early_exit(cancel: bool) -> 
         try:
             if cancel:
                 task = asyncio.create_task(anext(stream))
-                await audio.waiting.wait()
+                await asyncio.wait_for(audio.waiting.wait(), timeout=5)
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await task
+                    await asyncio.wait_for(task, timeout=5)
             else:
                 await stream.aclose()
             assert audio.closed
@@ -102,8 +102,8 @@ async def test_openai_tts_stream_cancel_releases_the_response() -> None:
             return [chunk async for chunk in stream]
 
         playback = asyncio.create_task(play())
-        await audio.waiting.wait()
+        await asyncio.wait_for(audio.waiting.wait(), timeout=5)
         stream.cancel()
 
-        assert await playback == [b"first"]
+        assert await asyncio.wait_for(playback, timeout=5) == [b"first"]
         assert audio.closed

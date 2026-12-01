@@ -12,6 +12,7 @@ from vocalbin.cartesia import (
     SpeechToTextEncoding,
     SpeechToTextOptions,
 )
+from vocalbin.cartesia import client as cartesia_client
 from vocalbin.cartesia.stt import client as cartesia_stt_clients
 
 
@@ -286,9 +287,7 @@ async def test_cartesia_stt_closes_the_client_it_owns(
 ) -> None:
     sdk = FakeSdk(FakeConnection([]))
     monkeypatch.setenv("CARTESIA_API_KEY", "environment-key")
-    monkeypatch.setattr(
-        "vocalbin.cartesia.client._create_sdk_client", lambda api_key: sdk
-    )
+    monkeypatch.setattr(cartesia_client, "_create_sdk_client", lambda api_key: sdk)
 
     async with Client() as client:
         await collect(client.stt().listen(audio_stream(b"audio")))

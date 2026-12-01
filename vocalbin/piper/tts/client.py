@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Self, Unpack
 
 from vocalbin import ports
 from vocalbin._handles import OptionsHandle
+from vocalbin._text import validate_text
 from vocalbin.audio import Audio
 from vocalbin.piper.tts.models import TextToSpeechConfig, TextToSpeechOptions
 from vocalbin.streams import SpeechStream
@@ -39,7 +40,7 @@ class TextToSpeech(
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> Audio:
         config = self._resolve(overrides)
-        _require_non_blank_text(text)
+        validate_text(text)
         voice = await self._client._load_voice()
         data = await asyncio.to_thread(
             lambda: b"".join(
@@ -52,7 +53,7 @@ class TextToSpeech(
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> SpeechStream:
         config = self._resolve(overrides)
-        _require_non_blank_text(text)
+        validate_text(text)
         return SpeechStream(self._stream(config, text), self._client.audio_format)
 
     async def _stream(
@@ -76,12 +77,6 @@ def _synthesize(
     return iter(
         voice.synthesize(text, syn_config=_build_syn_config(config.synthesis_params()))
     )
-
-
-def _require_non_blank_text(text: str) -> str:
-    if not text.strip():
-        raise ValueError("text must not be blank")
-    return text
 
 
 def _build_syn_config(params: dict[str, Any]) -> SynthesisConfig:
@@ -113,6 +108,7 @@ async def _stream_sync_generator(
                             break
                         publish(chunk)
             except BaseException as exc:
+                # The async consumer must see failures raised in the worker thread.
                 publish(exc)
             publish(None)
         except queue.ShutDown:

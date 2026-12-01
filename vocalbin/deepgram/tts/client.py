@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from vocalbin import ports
 from vocalbin._handles import OptionsHandle
 from vocalbin._tasks import stop_task
+from vocalbin._text import validate_text
 from vocalbin.audio import Audio
 from vocalbin.deepgram._errors import translate_errors
 from vocalbin.deepgram.tts._connection import _Lease
@@ -58,7 +59,7 @@ class TextToSpeech(
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> Audio:
         config = self._resolve(overrides)
-        _require_valid_text(text)
+        validate_text(text, max_length=_MAX_TEXT_LENGTH)
         audio = bytearray()
         with translate_errors(TextToSpeechError):
             async for chunk in self._client.sdk.speak.v1.audio.generate(
@@ -78,7 +79,7 @@ class TextToSpeech(
         """
         config = _streaming_config(self._resolve(overrides))
         if isinstance(text, str):
-            text = _single_chunk(_require_valid_text(text))
+            text = _single_chunk(validate_text(text, max_length=_MAX_TEXT_LENGTH))
         return SpeechStream(
             self._synthesize(config, text, config.flush_on), config.stream_format
         )
@@ -204,11 +205,3 @@ def _text_message(text: str) -> Any:
     from deepgram.speak.v1.types import SpeakV1Text
 
     return SpeakV1Text(text=text)
-
-
-def _require_valid_text(text: str) -> str:
-    if not text.strip():
-        raise ValueError("text must not be blank")
-    if len(text) > _MAX_TEXT_LENGTH:
-        raise ValueError(f"text must not exceed {_MAX_TEXT_LENGTH} characters")
-    return text

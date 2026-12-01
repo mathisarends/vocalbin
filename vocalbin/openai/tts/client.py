@@ -7,6 +7,7 @@ from openai import omit
 
 from vocalbin import ports
 from vocalbin._handles import OptionsHandle
+from vocalbin._text import validate_text
 from vocalbin.audio import Audio, AudioFormat, Container, Encoding
 from vocalbin.errors import TextToSpeechError
 from vocalbin.openai._errors import translate_errors
@@ -69,10 +70,7 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
 
 
 def _request_params(text: str, config: TextToSpeechConfig) -> dict[str, Any]:
-    if not text.strip():
-        raise ValueError("text must not be blank")
-    if len(text) > _MAX_TEXT_LENGTH:
-        raise ValueError(f"text must not exceed {_MAX_TEXT_LENGTH} characters")
+    validate_text(text, max_length=_MAX_TEXT_LENGTH)
     return {
         "input": text,
         "model": config.model,

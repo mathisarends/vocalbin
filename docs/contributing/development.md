@@ -21,6 +21,12 @@ the rules for a module. To install the matching Codex skill for this checkout,
 run `uv run smelt skill install`. After upgrading Smelt, refresh the installed
 copy with `uv run smelt skill install --force`.
 
+Keep provider SDKs out of the shared core, including through intermediate
+imports. Put public methods before their private helpers and make parameters
+after the third positional argument keyword-only. In async tests, bound waits
+for events and tasks so a stalled stream fails the test. CI treats Smelt
+warnings as failures.
+
 ## Maintain the docs
 
 The README contains the core API and links. Put explanations under `docs/guides/`,

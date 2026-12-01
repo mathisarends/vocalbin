@@ -287,6 +287,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            # Close the socket to wake the receiver so it can raise the sender's error.
             self._sender_error = exc
             await self._connection.close()
 
@@ -316,6 +317,17 @@ class Transcriber(
             model=self.options.model,
         )
 
+    async def flush(self) -> None:
+        async with self._audio_send_lock:
+            if not self._session_started:
+                raise RuntimeError("Cannot flush before stream() has started.")
+            if not self._connection.is_connected:
+                raise RuntimeError(
+                    "Cannot flush after the realtime session has closed."
+                )
+            await self._drain_resampler()
+            await self._connection.send(self._spec.input_finished())
+
     def _parse_event(self, payload: dict[str, Any]) -> TranscriptionEvent | None:
         match payload.get("type"):
             case "input_audio_buffer.committed":
@@ -340,17 +352,6 @@ class Transcriber(
         # The clear acknowledgement is a barrier after the final commit. Drain
         # every committed item, whose transcription may complete out of order.
         await self._connection.send(RealtimeTranscriptionAudioClear())
-
-    async def flush(self) -> None:
-        async with self._audio_send_lock:
-            if not self._session_started:
-                raise RuntimeError("Cannot flush before stream() has started.")
-            if not self._connection.is_connected:
-                raise RuntimeError(
-                    "Cannot flush after the realtime session has closed."
-                )
-            await self._drain_resampler()
-            await self._connection.send(self._spec.input_finished())
 
 
 class Translator(

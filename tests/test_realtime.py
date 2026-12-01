@@ -796,10 +796,10 @@ async def test_realtime_cancelled_startup_closes_connection(
     monkeypatch.setattr(audio_input, "start", start)
     service = Transcriber(audio_input=audio_input, provider=DummyProvider())
     task = asyncio.create_task(anext(service.stream()))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(task, timeout=5)
     assert connection.closed
     assert audio_input.stop_calls == 1
 

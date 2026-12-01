@@ -57,6 +57,15 @@ class Client(AsyncClosable, Connectable):
         """Open the text-to-speech WebSocket that every stream shares."""
         await self._open_tts_socket()
 
+    async def aclose(self) -> None:
+        try:
+            async with self._tts_socket_lock:
+                self._closed = True
+                await self._close_tts_socket()
+        finally:
+            if self._owns_sdk:
+                await self._sdk.close()
+
     async def _open_tts_socket(self) -> AsyncTTSResourceConnection:
         async with self._tts_socket_lock:
             if self._closed:
@@ -84,15 +93,6 @@ class Client(AsyncClosable, Connectable):
         self._tts_socket_manager = None
         if manager is not None:
             await manager.__aexit__(None, None, None)
-
-    async def aclose(self) -> None:
-        try:
-            async with self._tts_socket_lock:
-                self._closed = True
-                await self._close_tts_socket()
-        finally:
-            if self._owns_sdk:
-                await self._sdk.close()
 
 
 def _create_sdk_client(api_key: str) -> AsyncCartesia:

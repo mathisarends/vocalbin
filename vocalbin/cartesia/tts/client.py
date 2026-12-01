@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Self, Unpack
 from vocalbin import ports
 from vocalbin._handles import OptionsHandle
 from vocalbin._tasks import stop_task
+from vocalbin._text import validate_text
 from vocalbin.audio import Audio
 from vocalbin.cartesia._errors import translate_errors
 from vocalbin.cartesia.tts.models import TextToSpeechConfig, TextToSpeechOptions
@@ -37,7 +38,7 @@ class TextToSpeech(
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> Audio:
         config = self._resolve(overrides)
-        _require_non_blank_text(text)
+        validate_text(text)
         with translate_errors(TextToSpeechError):
             result = await self._client.sdk.tts.generate(
                 transcript=text, **config.request_params()
@@ -53,7 +54,7 @@ class TextToSpeech(
         """Stream audio for a text, or for text chunks as they become available."""
         config = _streaming_config(self._resolve(overrides))
         if isinstance(text, str):
-            text = _single_chunk(_require_non_blank_text(text))
+            text = _single_chunk(validate_text(text))
         return SpeechStream(self._synthesize(config, text), config.audio_format)
 
     def session(self, **overrides: Unpack[TextToSpeechOptions]) -> SpeechSession:
@@ -161,9 +162,3 @@ def _streaming_config(config: TextToSpeechConfig) -> TextToSpeechConfig:
     if config.output_format.container != "raw":
         raise ValueError("Cartesia WebSocket streaming requires raw output.")
     return config
-
-
-def _require_non_blank_text(text: str) -> str:
-    if not text.strip():
-        raise ValueError("text must not be blank")
-    return text

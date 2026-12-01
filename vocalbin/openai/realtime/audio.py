@@ -103,18 +103,6 @@ class MicrophoneInput(AudioInput):
         self._stream.start()
         self._active = True
 
-    def _read(self) -> bytes | None:
-        self._read_complete.clear()
-        try:
-            if not self._active or self._stream is None:
-                return None
-            data, overflowed = self._stream.read(self._chunk_size)
-            if overflowed:
-                self._overflow_count += 1
-            return bytes(data)
-        finally:
-            self._read_complete.set()
-
     async def stop(self) -> None:
         if not self._active:
             return
@@ -136,3 +124,15 @@ class MicrophoneInput(AudioInput):
             if chunk is None:
                 return
             yield chunk
+
+    def _read(self) -> bytes | None:
+        self._read_complete.clear()
+        try:
+            if not self._active or self._stream is None:
+                return None
+            data, overflowed = self._stream.read(self._chunk_size)
+            if overflowed:
+                self._overflow_count += 1
+            return bytes(data)
+        finally:
+            self._read_complete.set()

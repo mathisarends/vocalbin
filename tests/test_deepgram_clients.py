@@ -723,10 +723,11 @@ async def test_deepgram_close_during_connect_releases_the_late_socket() -> None:
     )
     client = Client(sdk_client=cast(Any, sdk))
     opening = asyncio.create_task(client.tts().connect())
-    await entered.wait()
-    closing = asyncio.create_task(client.aclose())
-    release.set()
-    await asyncio.gather(opening, closing)
+    async with asyncio.timeout(5):
+        await entered.wait()
+        closing = asyncio.create_task(client.aclose())
+        release.set()
+        await asyncio.gather(opening, closing)
 
     assert sdk.v1.connection.closed
 
@@ -782,10 +783,10 @@ async def test_deepgram_cancellation_during_text_input_invalidates_the_socket() 
     tts = client.tts()
     await tts.connect()
     task = asyncio.create_task(collect(tts.stream(text())))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(task, timeout=5)
     assert connection.closed
     await client.aclose()
 

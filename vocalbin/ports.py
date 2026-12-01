@@ -16,9 +16,6 @@ class Connectable(ABC):
 
 
 class AsyncClosable(ABC):
-    @abstractmethod
-    async def aclose(self) -> None: ...
-
     async def __aenter__(self) -> Self:
         return self
 
@@ -29,6 +26,9 @@ class AsyncClosable(ABC):
         traceback: TracebackType | None,
     ) -> None:
         await self.aclose()
+
+    @abstractmethod
+    async def aclose(self) -> None: ...
 
 
 class TextToSpeech(ABC):

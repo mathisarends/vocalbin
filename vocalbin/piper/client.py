@@ -62,6 +62,9 @@ class Client(AsyncClosable, Connectable):
         """Load the voice model so the first synthesis does not wait for it."""
         await self._load_voice()
 
+    async def aclose(self) -> None:
+        return None
+
     async def _load_voice(self) -> PiperVoice:
         async with self._load_lock:
             if self._voice is None:
@@ -77,9 +80,6 @@ class Client(AsyncClosable, Connectable):
         if self._config_path is not None:
             return self._config_path
         return Path(f"{self._model_path}.json")
-
-    async def aclose(self) -> None:
-        return None
 
 
 def _read_sample_rate(path: Path) -> int:

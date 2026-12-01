@@ -51,7 +51,7 @@ _FILE_CHUNK_SIZE = 64 * 1024
 @asynccontextmanager
 async def _audio_request(
     audio: bytes | str | Path,
-) -> AsyncIterator[bytes | AsyncIterator[bytes]]:
+) -> AsyncGenerator[bytes | AsyncIterator[bytes]]:
     if isinstance(audio, bytes):
         if not audio:
             raise ValueError("audio must not be empty")
