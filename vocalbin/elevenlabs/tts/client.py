@@ -2,7 +2,7 @@ from collections.abc import AsyncGenerator
 
 import httpx2
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
 from vocalbin.elevenlabs._client import ElevenLabsClient
 from vocalbin.elevenlabs.tts.models import TextToSpeechConfig, TextToSpeechResponse
 

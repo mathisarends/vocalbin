@@ -1,7 +1,7 @@
 import httpx2
 
+from vocalbin._legacy import AsyncClosable
 from vocalbin.elevenlabs.credentials import Credentials
-from vocalbin.ports import AsyncClosable
 
 
 class ElevenLabsClient(AsyncClosable):

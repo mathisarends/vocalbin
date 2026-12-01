@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from openai import AsyncOpenAI
 
+from vocalbin._legacy import AsyncClosable
 from vocalbin.openai.credentials import Credentials
-from vocalbin.ports import AsyncClosable
 
 
 class _OpenAIClientOwner(AsyncClosable):

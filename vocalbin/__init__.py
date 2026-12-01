@@ -1,23 +1,43 @@
+from . import events
+from ._legacy import RESET, Reset
+from .audio import Audio, AudioFormat, Container, Encoding
+from .errors import (
+    ProviderError,
+    SpeechToTextError,
+    TextToSpeechError,
+    VocalbinError,
+)
 from .ports import (
-    RESET,
     AsyncClosable,
     Connectable,
     IncrementalTextToSpeech,
-    Reset,
     SpeechToText,
     StreamingSpeechToText,
-    StreamingTextToSpeech,
     TextToSpeech,
 )
+from .streams import SpeechSession, SpeechStream, Stream
+from .transcript import Transcript
 
 __all__ = [
     "RESET",
     "AsyncClosable",
+    "Audio",
+    "AudioFormat",
     "Connectable",
+    "Container",
+    "Encoding",
     "IncrementalTextToSpeech",
+    "ProviderError",
     "Reset",
+    "SpeechSession",
+    "SpeechStream",
     "SpeechToText",
+    "SpeechToTextError",
+    "Stream",
     "StreamingSpeechToText",
-    "StreamingTextToSpeech",
     "TextToSpeech",
+    "TextToSpeechError",
+    "Transcript",
+    "VocalbinError",
+    "events",
 ]

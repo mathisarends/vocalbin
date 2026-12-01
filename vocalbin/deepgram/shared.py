@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from vocalbin._legacy import AsyncClosable
 from vocalbin.deepgram.credentials import Credentials
-from vocalbin.ports import AsyncClosable
 
 if TYPE_CHECKING:
     import httpx

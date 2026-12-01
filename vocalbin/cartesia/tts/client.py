@@ -5,7 +5,8 @@ from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, overload
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
+from vocalbin._legacy import Reset, merge_config, resolve_config
 from vocalbin.cartesia.credentials import Credentials
 from vocalbin.cartesia.generated import Voice
 from vocalbin.cartesia.tts.models import (
@@ -15,7 +16,6 @@ from vocalbin.cartesia.tts.models import (
     TextToSpeechModel,
     TextToSpeechResponse,
 )
-from vocalbin.ports import Reset, merge_config, resolve_config
 
 if TYPE_CHECKING:
     from cartesia import AsyncCartesia

@@ -1,4 +1,4 @@
-from vocalbin import ports
+from vocalbin import _legacy as ports
 from vocalbin.elevenlabs._client import ElevenLabsClient
 from vocalbin.elevenlabs.stt.models import SpeechToTextConfig, SpeechToTextResponse
 

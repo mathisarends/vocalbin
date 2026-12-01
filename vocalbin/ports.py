@@ -1,17 +1,13 @@
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, AsyncIterable
-from enum import Enum
+from collections.abc import AsyncIterable
+from pathlib import Path
 from types import TracebackType
-from typing import Any, Self
+from typing import Self
 
-from pydantic import BaseModel
-
-
-class Reset(Enum):
-    DEFAULT = "default"
-
-
-RESET = Reset.DEFAULT
+from vocalbin.audio import Audio
+from vocalbin.events import Event
+from vocalbin.streams import SpeechSession, SpeechStream, Stream
+from vocalbin.transcript import Transcript
 
 
 class Connectable(ABC):
@@ -35,66 +31,27 @@ class AsyncClosable(ABC):
         await self.aclose()
 
 
-class SpeechToText[AudioT, ConfigT, ResponseT](ABC):
+class TextToSpeech(ABC):
     @abstractmethod
-    async def transcribe(
-        self, audio: AudioT, *, config: ConfigT | None = None
-    ) -> ResponseT: ...
+    async def generate(self, text: str) -> Audio: ...
 
-
-class StreamingSpeechToText[ConfigT, EventT](ABC):
     @abstractmethod
-    def stream(
-        self,
-        audio: AsyncIterable[bytes],
-        *,
-        config: ConfigT | None = None,
-    ) -> AsyncGenerator[EventT]: ...
+    def stream(self, text: str) -> SpeechStream: ...
 
 
-class TextToSpeech[ConfigT, ResponseT](ABC):
+class IncrementalTextToSpeech(TextToSpeech):
     @abstractmethod
-    async def generate(
-        self, text: str, *, config: ConfigT | None = None
-    ) -> ResponseT: ...
+    def stream(self, text: str | AsyncIterable[str]) -> SpeechStream: ...
 
-
-class StreamingTextToSpeech[ConfigT, EventT](ABC):
     @abstractmethod
-    def stream(
-        self, text: str, *, config: ConfigT | None = None
-    ) -> AsyncGenerator[EventT]: ...
+    def session(self) -> SpeechSession: ...
 
 
-class IncrementalTextToSpeech[ConfigT, EventT](StreamingTextToSpeech[ConfigT, EventT]):
+class SpeechToText(ABC):
     @abstractmethod
-    def stream_incremental(
-        self, text: AsyncIterable[str], *, config: ConfigT | None = None
-    ) -> AsyncGenerator[EventT]: ...
+    async def transcribe(self, audio: bytes | str | Path) -> Transcript: ...
 
 
-def resolve_config[ConfigT](
-    config: ConfigT | None, default_config: ConfigT | None
-) -> ConfigT:
-    resolved = config if config is not None else default_config
-    if resolved is None:
-        raise ValueError("Provide configuration at construction time or per call.")
-    return resolved
-
-
-def merge_config[ConfigT: BaseModel](
-    default_config: ConfigT | None,
-    config_type: type[ConfigT],
-    overrides: dict[str, Any],
-) -> ConfigT:
-    values = (
-        default_config.model_dump(exclude_unset=True)
-        if default_config is not None
-        else {}
-    )
-    for key, value in overrides.items():
-        if value is RESET:
-            values.pop(key, None)
-        elif value is not None:
-            values[key] = value
-    return config_type(**values)
+class StreamingSpeechToText(ABC):
+    @abstractmethod
+    def listen(self, audio: AsyncIterable[bytes]) -> Stream[Event]: ...

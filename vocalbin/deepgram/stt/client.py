@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast, overload
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
+from vocalbin._legacy import Reset, merge_config
 from vocalbin.deepgram.shared import DeepgramClientOwner
 from vocalbin.deepgram.stt.models import (
     SpeechToTextConfig,
@@ -14,7 +15,6 @@ from vocalbin.deepgram.stt.models import (
     SpeechToTextModel,
     SpeechToTextResponse,
 )
-from vocalbin.ports import Reset, merge_config
 
 if TYPE_CHECKING:
     from deepgram import AsyncDeepgramClient, ListenV1Response

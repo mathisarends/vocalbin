@@ -3,7 +3,8 @@ from typing import Any, overload
 
 from openai import AsyncOpenAI, omit
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
+from vocalbin._legacy import Reset, merge_config
 from vocalbin.openai._shared import _OpenAIClientOwner
 from vocalbin.openai.tts.models import (
     TextToSpeechConfig,
@@ -12,7 +13,6 @@ from vocalbin.openai.tts.models import (
     TextToSpeechResponse,
     TextToSpeechVoice,
 )
-from vocalbin.ports import Reset, merge_config
 
 _MAX_TEXT_LENGTH = 4096
 

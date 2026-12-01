@@ -4,7 +4,8 @@ from typing import Any, Literal, cast, overload
 from openai import AsyncOpenAI
 from openai.types.audio import TranscriptionCreateResponse
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
+from vocalbin._legacy import Reset, merge_config
 from vocalbin.openai._shared import _OpenAIClientOwner
 from vocalbin.openai.stt._upload import transcribe_file
 from vocalbin.openai.stt.models import (
@@ -14,7 +15,6 @@ from vocalbin.openai.stt.models import (
     SpeechToTextResponse,
     TimestampGranularity,
 )
-from vocalbin.ports import Reset, merge_config
 
 type TranscriptionResult = TranscriptionCreateResponse | str
 

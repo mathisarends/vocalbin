@@ -5,7 +5,8 @@ from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, overload
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
+from vocalbin._legacy import Reset, merge_config
 from vocalbin.deepgram.shared import DeepgramClientOwner
 from vocalbin.deepgram.tts._connection import _Lease, _StreamingConnection
 from vocalbin.deepgram.tts.models import (
@@ -16,7 +17,6 @@ from vocalbin.deepgram.tts.models import (
     TextToSpeechModel,
     TextToSpeechResponse,
 )
-from vocalbin.ports import Reset, merge_config
 
 if TYPE_CHECKING:
     from deepgram import AsyncDeepgramClient

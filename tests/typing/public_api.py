@@ -6,13 +6,15 @@ from vocalbin import (
     RESET,
     AsyncClosable,
     Connectable,
-    IncrementalTextToSpeech,
-    StreamingSpeechToText,
-    StreamingTextToSpeech,
     cartesia,
     deepgram,
     openai,
     piper,
+)
+from vocalbin._legacy import (
+    IncrementalTextToSpeech,
+    StreamingSpeechToText,
+    StreamingTextToSpeech,
 )
 from vocalbin.openai import realtime
 

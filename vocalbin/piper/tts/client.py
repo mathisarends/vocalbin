@@ -8,10 +8,10 @@ from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, overload
 
-from vocalbin import ports
+from vocalbin import _legacy as ports
+from vocalbin._legacy import Reset, merge_config
 from vocalbin.piper.config import Config
 from vocalbin.piper.tts.models import TextToSpeechConfig, TextToSpeechResponse
-from vocalbin.ports import Reset, merge_config
 
 if TYPE_CHECKING:
     from piper import PiperVoice
