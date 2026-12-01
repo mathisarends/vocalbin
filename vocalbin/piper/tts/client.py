@@ -5,150 +5,63 @@ import queue
 import threading
 from collections.abc import AsyncGenerator, Generator, Iterator
 from contextlib import closing
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, Any, Self, Unpack
 
-from vocalbin import _legacy as ports
-from vocalbin._legacy import Reset, merge_config
-from vocalbin.piper.config import Config
-from vocalbin.piper.tts.models import TextToSpeechConfig, TextToSpeechResponse
+from vocalbin import ports
+from vocalbin._handles import OptionsHandle
+from vocalbin.audio import Audio
+from vocalbin.piper.tts.models import TextToSpeechConfig, TextToSpeechOptions
+from vocalbin.streams import SpeechStream
 
 if TYPE_CHECKING:
     from piper import PiperVoice
     from piper.config import SynthesisConfig
     from piper.voice import AudioChunk
 
+    from vocalbin.piper.client import Client
+
 
 class TextToSpeech(
-    ports.AsyncClosable,
-    ports.TextToSpeech[TextToSpeechConfig, TextToSpeechResponse],
-    ports.StreamingTextToSpeech[TextToSpeechConfig, bytes],
+    OptionsHandle["Client", TextToSpeechConfig],
+    ports.TextToSpeech,
+    ports.Connectable,
 ):
-    def __init__(
-        self,
-        model_path: str | Path | None = None,
-        config_path: str | Path | None = None,
-        *,
-        voice: PiperVoice | None = None,
-        speaker_id: int | None = None,
-        length_scale: float | None = None,
-        noise_scale: float | None = None,
-        noise_w_scale: float | None = None,
-        max_buffer_chunks: int = 2,
-    ) -> None:
-        if not isinstance(max_buffer_chunks, int) or max_buffer_chunks < 1:
-            raise ValueError("max_buffer_chunks must be positive")
-        self._max_buffer_chunks = max_buffer_chunks
-        if model_path is not None and voice is not None:
-            raise ValueError("Pass either 'model_path' or 'voice', not both.")
-        if voice is None:
-            if model_path is not None:
-                resolved_model_path = Path(model_path)
-                resolved_config_path = (
-                    Path(config_path) if config_path is not None else None
-                )
-            else:
-                config = Config()
-                resolved_model_path = config.model_path
-                resolved_config_path = (
-                    Path(config_path) if config_path is not None else config.config_path
-                )
-            voice = _create_voice(resolved_model_path, resolved_config_path)
-        self.voice = voice
-        self.default_config = TextToSpeechConfig(
-            speaker_id=speaker_id,
-            length_scale=length_scale,
-            noise_scale=noise_scale,
-            noise_w_scale=noise_w_scale,
-        )
+    def __init__(self, client: Client, **options: Unpack[TextToSpeechOptions]) -> None:
+        super().__init__(client, TextToSpeechConfig, options)
 
-    @overload
-    async def generate(
-        self,
-        text: str,
-        *,
-        speaker_id: int | Reset | None = None,
-        length_scale: float | Reset | None = None,
-        noise_scale: float | Reset | None = None,
-        noise_w_scale: float | Reset | None = None,
-    ) -> TextToSpeechResponse: ...
+    def with_options(self, **overrides: Unpack[TextToSpeechOptions]) -> Self:
+        return self._derive(overrides)
 
-    @overload
-    async def generate(
-        self, text: str, *, config: TextToSpeechConfig | None = None
-    ) -> TextToSpeechResponse: ...
+    async def connect(self) -> None:
+        await self._client.connect()
 
     async def generate(
-        self,
-        text: str,
-        *,
-        speaker_id: int | Reset | None = None,
-        length_scale: float | Reset | None = None,
-        noise_scale: float | Reset | None = None,
-        noise_w_scale: float | Reset | None = None,
-        config: TextToSpeechConfig | None = None,
-    ) -> TextToSpeechResponse:
-        text = _require_non_blank_text(text)
-        resolved_config = _resolve_call_config(
-            config=config,
-            default_config=self.default_config,
-            speaker_id=speaker_id,
-            length_scale=length_scale,
-            noise_scale=noise_scale,
-            noise_w_scale=noise_w_scale,
-        )
-        audio = await asyncio.to_thread(
+        self, text: str, **overrides: Unpack[TextToSpeechOptions]
+    ) -> Audio:
+        config = self._resolve(overrides)
+        _require_non_blank_text(text)
+        voice = await self._client._load_voice()
+        data = await asyncio.to_thread(
             lambda: b"".join(
-                chunk.audio_int16_bytes
-                for chunk in self._synthesize(text, resolved_config)
+                chunk.audio_int16_bytes for chunk in _synthesize(voice, text, config)
             )
         )
-        return TextToSpeechResponse(
-            audio=audio,
-            sample_rate=self.voice.config.sample_rate,
-            content_type="audio/pcm",
-        )
+        return Audio(data, self._client.audio_format)
 
-    @overload
     def stream(
-        self,
-        text: str,
-        *,
-        speaker_id: int | Reset | None = None,
-        length_scale: float | Reset | None = None,
-        noise_scale: float | Reset | None = None,
-        noise_w_scale: float | Reset | None = None,
-    ) -> AsyncGenerator[bytes]: ...
+        self, text: str, **overrides: Unpack[TextToSpeechOptions]
+    ) -> SpeechStream:
+        config = self._resolve(overrides)
+        _require_non_blank_text(text)
+        return SpeechStream(self._stream(config, text), self._client.audio_format)
 
-    @overload
-    def stream(
-        self, text: str, *, config: TextToSpeechConfig | None = None
-    ) -> AsyncGenerator[bytes]: ...
-
-    async def stream(
-        self,
-        text: str,
-        *,
-        speaker_id: int | Reset | None = None,
-        length_scale: float | Reset | None = None,
-        noise_scale: float | Reset | None = None,
-        noise_w_scale: float | Reset | None = None,
-        config: TextToSpeechConfig | None = None,
+    async def _stream(
+        self, config: TextToSpeechConfig, text: str
     ) -> AsyncGenerator[bytes]:
-        text = _require_non_blank_text(text)
-        resolved_config = _resolve_call_config(
-            config=config,
-            default_config=self.default_config,
-            speaker_id=speaker_id,
-            length_scale=length_scale,
-            noise_scale=noise_scale,
-            noise_w_scale=noise_w_scale,
-        )
-        chunks = (
-            chunk.audio_int16_bytes for chunk in self._synthesize(text, resolved_config)
-        )
+        voice = await self._client._load_voice()
+        chunks = (chunk.audio_int16_bytes for chunk in _synthesize(voice, text, config))
         stream = _stream_sync_generator(
-            chunks, max_buffer_chunks=self._max_buffer_chunks
+            chunks, max_buffer_chunks=config.max_buffer_chunks
         )
         try:
             async for chunk in stream:
@@ -156,28 +69,12 @@ class TextToSpeech(
         finally:
             await stream.aclose()
 
-    def _synthesize(
-        self, text: str, config: TextToSpeechConfig
-    ) -> Iterator[AudioChunk]:
-        return iter(
-            self.voice.synthesize(
-                text,
-                syn_config=_build_syn_config(config.model_dump(exclude_none=True)),
-            )
-        )
 
-    async def aclose(self) -> None:
-        return None
-
-
-def _create_voice(model_path: Path, config_path: Path | None) -> PiperVoice:
-    try:
-        from piper import PiperVoice
-    except ImportError as exc:
-        raise ImportError("Piper support requires `vocalbin[piper]`.") from exc
-    return PiperVoice.load(
-        str(model_path),
-        config_path=str(config_path) if config_path is not None else None,
+def _synthesize(
+    voice: PiperVoice, text: str, config: TextToSpeechConfig
+) -> Iterator[AudioChunk]:
+    return iter(
+        voice.synthesize(text, syn_config=_build_syn_config(config.synthesis_params()))
     )
 
 
@@ -241,32 +138,3 @@ async def _stream_sync_generator(
         # Wake a producer blocked on a full buffer before joining its thread.
         buffer.shutdown(immediate=True)
         await asyncio.to_thread(thread.join)
-
-
-def _resolve_call_config(
-    *,
-    config: TextToSpeechConfig | None,
-    default_config: TextToSpeechConfig | None,
-    speaker_id: int | Reset | None,
-    length_scale: float | Reset | None,
-    noise_scale: float | Reset | None,
-    noise_w_scale: float | Reset | None,
-) -> TextToSpeechConfig:
-    flat_values = (speaker_id, length_scale, noise_scale, noise_w_scale)
-    has_flat_values = any(value is not None for value in flat_values)
-    if config is not None:
-        if has_flat_values:
-            raise ValueError("Pass either 'config' or flat parameters, not both.")
-        return config
-    if not has_flat_values and default_config is not None:
-        return default_config
-    return merge_config(
-        default_config,
-        TextToSpeechConfig,
-        {
-            "speaker_id": speaker_id,
-            "length_scale": length_scale,
-            "noise_scale": noise_scale,
-            "noise_w_scale": noise_w_scale,
-        },
-    )

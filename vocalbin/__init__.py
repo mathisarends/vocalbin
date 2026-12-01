@@ -1,5 +1,4 @@
 from . import events
-from ._legacy import RESET, Reset
 from .audio import Audio, AudioFormat, Container, Encoding
 from .errors import (
     ProviderError,
@@ -19,7 +18,6 @@ from .streams import SpeechSession, SpeechStream, Stream
 from .transcript import Transcript
 
 __all__ = [
-    "RESET",
     "AsyncClosable",
     "Audio",
     "AudioFormat",
@@ -28,7 +26,6 @@ __all__ = [
     "Encoding",
     "IncrementalTextToSpeech",
     "ProviderError",
-    "Reset",
     "SpeechSession",
     "SpeechStream",
     "SpeechToText",

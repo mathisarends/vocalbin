@@ -92,10 +92,10 @@ def create_service(options: Options) -> Service:
             deepgram_client,
             deepgram_client.tts(flush_on=options.flush_on, **kwargs),
         )
-    from vocalbin.piper import TextToSpeech as PiperTTS
+    from vocalbin import piper
 
-    piper = PiperTTS(model_path=options.model_path)
-    return Service(piper, piper)
+    piper_client = piper.Client(model_path=options.model_path)
+    return Service(piper_client, piper_client.tts())
 
 
 async def measure(tts: Any, options: Options) -> Sample:
@@ -219,9 +219,7 @@ async def benchmark(
                 assert service is not None
                 try:
                     samples.append(await take_sample(service))
-                    config = getattr(service.tts, "options", None) or getattr(
-                        service.tts, "default_config", None
-                    )
+                    config = getattr(service.tts, "options", None)
                     if config is not None:
                         resolved_config = config.model_dump(mode="json")
                 finally:

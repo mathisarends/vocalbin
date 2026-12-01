@@ -191,14 +191,14 @@ def test_benchmark_builds_the_selected_provider_with_streaming_settings(
     calls: list[dict[str, object]] = []
 
     class RecordingClient:
-        def tts(self, **kwargs: object) -> dict[str, object]:
-            calls.append(kwargs)
-            return kwargs
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
 
-    monkeypatch.setattr(module, "Client", RecordingClient, raising=False)
-    monkeypatch.setattr(
-        module, "TextToSpeech", lambda **kwargs: calls.append(kwargs) or kwargs
-    )
+        def tts(self, **kwargs: object) -> dict[str, object]:
+            calls.append({**self.kwargs, **kwargs})
+            return calls[-1]
+
+    monkeypatch.setattr(module, "Client", RecordingClient)
     options = bench.Options(
         provider,
         model="test" if provider != "piper" else None,

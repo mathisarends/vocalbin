@@ -2,7 +2,7 @@ import inspect
 
 import pytest
 
-from vocalbin import _legacy, piper, ports
+from vocalbin import ports
 from vocalbin.openai import realtime
 
 
@@ -25,18 +25,6 @@ def test_speech_ports_are_abstract(port: type) -> None:
 
 def test_incremental_text_to_speech_extends_text_to_speech() -> None:
     assert issubclass(ports.IncrementalTextToSpeech, ports.TextToSpeech)
-
-
-def test_unmigrated_providers_still_implement_the_legacy_ports() -> None:
-    for port in (
-        _legacy.SpeechToText,
-        _legacy.TextToSpeech,
-        _legacy.StreamingSpeechToText,
-        _legacy.StreamingTextToSpeech,
-        _legacy.IncrementalTextToSpeech,
-    ):
-        assert inspect.isabstract(port)
-    assert issubclass(piper.TextToSpeech, _legacy.StreamingTextToSpeech)
 
 
 def test_realtime_ports_are_abstract_and_openai_services_implement_them() -> None:

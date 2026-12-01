@@ -50,7 +50,8 @@ async def speech_calls(
         async for chunk in speech:
             assert_type(chunk, bytes)
         assert_type(await speech.read(), Audio)
-    assert_type(await piper_tts.generate("Hallo"), piper.TextToSpeechResponse)
+    assert_type(await piper_tts.generate("Hallo", speaker_id=None), Audio)
+    assert_type(piper_tts.stream("Hallo", max_buffer_chunks=4), SpeechStream)
 
 
 async def openai_client_calls(client: openai.Client) -> None:
@@ -111,6 +112,14 @@ async def cartesia_client_calls(
     assert_type(incremental, vocalbin.IncrementalTextToSpeech)
     assert_type(streaming, vocalbin.StreamingSpeechToText)
     assert_type(closable, AsyncClosable)
+
+
+def piper_client_calls(client: piper.Client) -> tuple[TextToSpeech, Connectable]:
+    tts = client.tts(speaker_id=1)
+    assert_type(tts, piper.TextToSpeech)
+    assert_type(tts.with_options(length_scale=1.1), piper.TextToSpeech)
+    assert_type(client.audio_format, AudioFormat)
+    return tts, client
 
 
 def microphone_calls() -> None:
