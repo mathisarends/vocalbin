@@ -290,10 +290,33 @@ async def first_turn(client: Client, audio: AsyncIterator[bytes]) -> str:
 
 Flux emits the shared `Connected`, `TurnStart`, `TurnUpdate`, `TurnEagerEnd`,
 `TurnResume` and `TurnEnd` events. Deepgram's versions
-(`vocalbin.deepgram.events`) extend them with `turn_index`, `words` and
-`end_of_turn_confidence`, so code written against `vocalbin.events` works
-unchanged. `eager_eot_threshold` must not exceed `eot_threshold` (default
-`0.7`).
+(`vocalbin.deepgram.events`) extend them with `turn_index`, `words` (including
+their timings) and `end_of_turn_confidence`, so code written against
+`vocalbin.events` works unchanged. Non-fatal notices from Deepgram arrive as
+`vocalbin.deepgram.events.StreamWarning` and do not end the stream.
+`eager_eot_threshold` must not exceed `eot_threshold` (default `0.7`).
+
+`flux-general-multi` follows several languages on one connection.
+`language_hints` narrow down which ones to expect, and every turn reports what
+was heard in `languages`. `flux-general-en` rejects hints before connecting.
+
+```python
+from collections.abc import AsyncIterator
+
+from vocalbin.deepgram import Client, StreamingSpeechToTextModel, events
+
+
+async def follow(client: Client, audio: AsyncIterator[bytes]) -> None:
+    stt = client.streaming_stt(
+        model=StreamingSpeechToTextModel.FLUX_GENERAL_MULTI,
+        language_hints=["de", "en"],
+    )
+    async with stt.listen(audio) as turns:
+        async for event in turns:
+            match event:
+                case events.TurnEnd(transcript=transcript, languages=languages):
+                    print(languages, transcript)
+```
 
 ### Text to speech
 

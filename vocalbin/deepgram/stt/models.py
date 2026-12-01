@@ -115,6 +115,7 @@ class StreamingSpeechToTextOptions(TypedDict, total=False):
     encoding: StreamingSpeechToTextEncoding
     sample_rate: int
     keyterms: list[str] | None
+    language_hints: list[str] | None
     eot_threshold: float | None
     eager_eot_threshold: float | None
     eot_timeout_ms: int | None
@@ -127,6 +128,9 @@ class StreamingSpeechToTextConfig(BaseModel):
     encoding: StreamingSpeechToTextEncoding = StreamingSpeechToTextEncoding.LINEAR16
     sample_rate: int = Field(default=16000, gt=0)
     keyterms: list[str] | None = Field(default=None, serialization_alias="keyterm")
+    language_hints: list[str] | None = Field(
+        default=None, serialization_alias="language_hint"
+    )
     eot_threshold: float | None = Field(default=None, ge=0.5, le=0.9)
     eager_eot_threshold: float | None = Field(default=None, ge=0.3, le=0.9)
     eot_timeout_ms: int | None = Field(default=None, ge=500, le=60000)
@@ -134,6 +138,24 @@ class StreamingSpeechToTextConfig(BaseModel):
     _keyterms_must_not_be_blank = field_validator("keyterms")(
         _keyterms_must_not_be_blank
     )
+
+    @field_validator("language_hints")
+    @classmethod
+    def language_hints_must_not_be_blank(
+        cls, value: list[str] | None
+    ) -> list[str] | None:
+        if value is not None and any(not hint.strip() for hint in value):
+            raise ValueError("language_hints must not contain blank values")
+        return value
+
+    @model_validator(mode="after")
+    def language_hints_require_a_multilingual_model(self) -> Self:
+        if (
+            self.language_hints is not None
+            and self.model == StreamingSpeechToTextModel.FLUX_GENERAL_EN
+        ):
+            raise ValueError("language_hints are not supported by flux-general-en")
+        return self
 
     @model_validator(mode="after")
     def eager_threshold_must_not_exceed_end_threshold(self) -> Self:

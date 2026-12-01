@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from deepgram import AsyncDeepgramClient
@@ -38,11 +38,11 @@ class _Lease:
     complete: bool = False
     pending_flushes: int = 0
 
-    async def flush(self, message: Any) -> None:
+    async def flush(self) -> None:
         await self.limiter.acquire()
-        # A response can arrive while send_control() is still awaiting the socket.
+        # A response can arrive while send_flush() is still awaiting the socket.
         self.pending_flushes += 1
-        await self.connection.send_control(message)
+        await self.connection.send_flush()
 
 
 @dataclass
