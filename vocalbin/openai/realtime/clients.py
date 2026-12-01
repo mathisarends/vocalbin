@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from types import TracebackType
-from typing import Any, Self, cast
+from typing import Any, Self, Unpack, cast
 from urllib.parse import urlencode
 
 from vocalbin.openai.credentials import Credentials
@@ -32,7 +32,9 @@ from vocalbin.openai.realtime.models import (
     PCM_SAMPLE_RATE,
     SessionType,
     TranscriptionConfig,
+    TranscriptionOptions,
     TranslationConfig,
+    TranslationOptions,
 )
 
 
@@ -293,23 +295,23 @@ class Transcriber(
 ):
     def __init__(
         self,
-        config: TranscriptionConfig | None = None,
         *,
         audio_input: ports.AudioInput | None = None,
         provider: ports.Provider | None = None,
         api_key: str | None = None,
         safety_identifier: str | None = None,
+        **options: Unpack[TranscriptionOptions],
     ) -> None:
+        self.options = TranscriptionConfig(**options)
         resolved_provider = _resolve_provider(provider, api_key, safety_identifier)
-        self.config = config or TranscriptionConfig()
         self._pending_transcriptions: set[str] = set()
         self._input_cleared = False
         super().__init__(
             spec=TRANSCRIPTION_SPEC,
-            session_update=RealtimeTranscriptionSessionUpdate.from_config(self.config),
+            session_update=RealtimeTranscriptionSessionUpdate.from_config(self.options),
             audio_input=audio_input or MicrophoneInput(),
             provider=resolved_provider,
-            model=self.config.model,
+            model=self.options.model,
         )
 
     def _parse_event(self, payload: dict[str, Any]) -> TranscriptionEvent | None:
@@ -355,19 +357,19 @@ class Translator(
 ):
     def __init__(
         self,
-        config: TranslationConfig,
         *,
         audio_input: ports.AudioInput | None = None,
         provider: ports.Provider | None = None,
         api_key: str | None = None,
         safety_identifier: str | None = None,
+        **options: Unpack[TranslationOptions],
     ) -> None:
+        self.options = TranslationConfig(**options)
         resolved_provider = _resolve_provider(provider, api_key, safety_identifier)
-        self.config = config
         super().__init__(
             spec=TRANSLATION_SPEC,
-            session_update=RealtimeTranslationSessionUpdate.from_config(self.config),
+            session_update=RealtimeTranslationSessionUpdate.from_config(self.options),
             audio_input=audio_input or MicrophoneInput(),
             provider=resolved_provider,
-            model=self.config.model,
+            model=self.options.model,
         )

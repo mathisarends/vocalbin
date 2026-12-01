@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -25,8 +25,20 @@ class TimestampGranularity(StrEnum):
     SEGMENT = "segment"
 
 
+class SpeechToTextOptions(TypedDict, total=False):
+    model: SpeechToTextModel | str
+    response_format: SpeechToTextFormat
+    language: str | None
+    prompt: str | None
+    temperature: float | None
+    timestamp_granularities: list[TimestampGranularity] | None
+    include: list[Literal["logprobs"]] | None
+    chunking_strategy: Literal["auto"] | dict[str, Any] | None
+    extra_body: dict[str, Any] | None
+
+
 class SpeechToTextConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: SpeechToTextModel | str = SpeechToTextModel.GPT_4O_TRANSCRIBE
     response_format: SpeechToTextFormat = SpeechToTextFormat.JSON
@@ -118,12 +130,3 @@ class SpeechToTextConfig(BaseModel):
                 raise ValueError("include/logprobs requires response_format='json'")
 
         return self
-
-
-class SpeechToTextResponse(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    text: str
-    model: SpeechToTextModel | str
-    response_format: SpeechToTextFormat
-    raw: dict[str, Any] | str

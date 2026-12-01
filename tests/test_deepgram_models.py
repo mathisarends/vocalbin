@@ -82,7 +82,8 @@ def test_deepgram_tts_config_defaults_to_aura_2() -> None:
 
     assert config.model == TextToSpeechModel.AURA_2_THALIA_EN
     assert config.encoding == AudioEncoding.LINEAR16
-    assert config.content_type == "audio/wav"
+    assert config.audio_format.content_type == "audio/wav"
+    assert config.stream_format.content_type == "audio/pcm"
 
 
 def test_deepgram_tts_config_reports_container_content_types() -> None:
@@ -90,9 +91,9 @@ def test_deepgram_tts_config_reports_container_content_types() -> None:
     ogg = TextToSpeechConfig(encoding=AudioEncoding.OPUS, container=AudioContainer.OGG)
     mp3 = TextToSpeechConfig(encoding=AudioEncoding.MP3, sample_rate=None)
 
-    assert wav.content_type == "audio/wav"
-    assert ogg.content_type == "audio/ogg"
-    assert mp3.content_type == "audio/mpeg"
+    assert wav.audio_format.content_type == "audio/wav"
+    assert ogg.audio_format.content_type == "audio/ogg"
+    assert mp3.audio_format.content_type == "audio/mpeg"
 
 
 def test_deepgram_tts_config_rejects_bit_rate_for_uncompressed_audio() -> None:
@@ -169,3 +170,23 @@ def test_deepgram_raw_stt_requires_complete_format(kwargs: dict[str, object]) ->
 def test_deepgram_raw_stt_requires_positive_sample_rate() -> None:
     with pytest.raises(ValueError, match="sample_rate"):
         SpeechToTextConfig(encoding="linear16", sample_rate=0)
+
+
+def test_deepgram_configs_are_immutable() -> None:
+    with pytest.raises(ValueError, match="frozen"):
+        TextToSpeechConfig().model = "aura-2-luna-en"  # type: ignore[misc]
+    with pytest.raises(ValueError, match="frozen"):
+        SpeechToTextConfig().language = "de"  # type: ignore[misc]
+    with pytest.raises(ValueError, match="frozen"):
+        StreamingSpeechToTextConfig().sample_rate = 8000  # type: ignore[misc]
+
+
+def test_deepgram_tts_config_keeps_flush_on_out_of_requests() -> None:
+    config = TextToSpeechConfig(flush_on="chunk")
+
+    assert "flush_on" not in config.request_params()
+    assert config.socket_params() == {
+        "model": "aura-2-thalia-en",
+        "encoding": "linear16",
+        "sample_rate": "24000",
+    }

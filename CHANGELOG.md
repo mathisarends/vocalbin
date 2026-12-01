@@ -2,7 +2,83 @@
 
 ## [Unreleased]
 
+This release redesigns the public API around one shape for every provider.
+It is a breaking change; the table below maps the old calls to the new ones.
+
+### Changed
+
+- Each provider has one `Client` that owns its connections and hands out option
+  handles through `client.tts()` and `client.stt()` (Deepgram also
+  `client.streaming_stt()`). The per-capability service classes can no longer
+  be constructed on their own.
+- Options are typed keyword arguments on the handle and on each call.
+  `with_options()` derives a new handle; handles and their `options` are
+  immutable. The `config=` argument and `RESET` are removed: an option that is
+  not passed keeps the handle's value, and `None` selects the provider default.
+- `generate()` returns `vocalbin.Audio` (`data`, `format`, `content_type`) and
+  `transcribe()` returns `vocalbin.Transcript` (`text`, `raw`) for every
+  provider. Deepgram's transcript keeps `confidence`, `detected_language` and
+  `request_id`.
+- `stream()` returns a `SpeechStream` that reports its `AudioFormat` before the
+  first chunk, ends its request when left through `async with`, and can be
+  cancelled from another task. `aclosing()` is no longer needed.
+- `stream_incremental()` is gone: Cartesia and Deepgram `stream()` accept a text
+  or an async iterable of text chunks.
+- Live speech to text is `listen(audio)` on every provider and yields the shared
+  `vocalbin.events`. Deepgram's Flux events extend them.
+- Provider failures raise `vocalbin.TextToSpeechError` or
+  `vocalbin.SpeechToTextError`, both `ProviderError` with `provider`,
+  `error_code`, `status_code` and `request_id`. The per-provider error classes
+  are removed.
+- Deepgram keeps a speak socket warm per connected option set instead of per
+  service; streams with other options no longer replace it. `flush_on` is a
+  regular option.
+- Piper loads its model lazily in a worker thread instead of in the
+  constructor; `max_buffer_chunks` is a regular option.
+- Realtime `Transcriber` and `Translator` take their session options as
+  keywords and expose them as `options`. `TranscriberBuilder`,
+  `TranslatorBuilder` and the positional config are removed.
+- Credentials are read from the process environment only. A `.env` file in the
+  working directory is no longer loaded implicitly.
+- ElevenLabs accepts any model ID and output format string.
+- Injected SDK objects are passed as `sdk_client=` (ElevenLabs: `http_client=`,
+  an `httpx2.AsyncClient`).
+
+| Before | After |
+| --- | --- |
+| `TextToSpeech(voice=...)` | `Client().tts(voice=...)` |
+| `SpeechToText(language=...)` | `Client().stt(language=...)` |
+| `deepgram.StreamingSpeechToText(...)` | `deepgram.Client().streaming_stt(...)` |
+| `TextToSpeech(client=sdk)` | `Client(sdk_client=sdk).tts()` |
+| `response.audio`, `response.content_type` | `audio.data`, `audio.content_type` |
+| `response.sample_rate` | `audio.format.sample_rate` |
+| `generate(text, config=TextToSpeechConfig(...))` | `generate(text, **options)` |
+| `generate(text, speed=RESET)` | `generate(text, speed=None)` |
+| `async with aclosing(tts.stream(text)) as audio:` | `async with tts.stream(text) as speech:` |
+| `tts.stream_incremental(chunks)` | `tts.stream(chunks)` |
+| `stt.stream(audio)` (Cartesia, Deepgram) | `stt.listen(audio)` |
+| `cartesia.events`, `deepgram.SpeechToTextError` | `vocalbin.events`, `vocalbin.SpeechToTextError` |
+| `await asyncio.to_thread(piper.TextToSpeech)` | `piper.Client()`, then `await client.connect()` |
+| `TranscriberBuilder().language("de").build()` | `Transcriber(language="de")` |
+| `TranslatorBuilder().target_language("en").build()` | `Translator(target_language="en")` |
+| `transcriber.config` | `transcriber.options` |
+
+### Added
+
+- `session()` on Cartesia and Deepgram text to speech: a duplex request with
+  `send()`, `flush()` and `finish()` for callers that decide themselves when
+  text is synthesized.
+- `vocalbin.AudioFormat` describes encoding, sample rate, channels and container
+  of generated audio.
+- `SpeechStream.read()` collects a stream into one `Audio`, and
+  `SpeechStream.cancel()` stops it from any task.
+- `Connectable` is implemented by Piper to load the voice model ahead of the
+  first request.
+
 ### Fixed
+
+- A failed Deepgram WebSocket handshake no longer carries the API key in the
+  chained SDK error.
 
 - OpenAI transcription uploads files in bounded chunks with asynchronous file
   reads and supports retrying partially uploaded files.

@@ -14,10 +14,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from vocalbin.openai import (
+    Client,
     SpeechToText,
     SpeechToTextFormat,
     SpeechToTextModel,
-    TextToSpeech,
     TextToSpeechFormat,
     TimestampGranularity,
 )
@@ -29,115 +29,102 @@ SAMPLE = OUTPUT_DIR / "sample.wav"
 SAMPLE_TEXT = "Guten Morgen, dies ist ein Test der Transkription mit vocalbin."
 
 
-async def from_path() -> None:
+async def from_path(stt: SpeechToText) -> None:
     """Read audio from a file path (default model gpt-4o-transcribe, json)."""
-    async with SpeechToText() as stt:
-        response = await stt.transcribe(SAMPLE, language="de")
-    print(f"from_path: {response.text!r}")
+    transcript = await stt.transcribe(SAMPLE, language="de")
+    print(f"from_path: {transcript.text!r}")
 
 
-async def from_bytes() -> None:
+async def from_bytes(stt: SpeechToText) -> None:
     """Read audio from raw bytes; `filename` only sets the multipart name."""
-    audio = SAMPLE.read_bytes()
-    async with SpeechToText() as stt:
-        response = await stt.transcribe(
-            audio,
-            filename="sample.wav",
-            language="de",
-        )
-    print(f"from_bytes: {response.text!r}")
+    transcript = await stt.transcribe(
+        SAMPLE.read_bytes(), filename="sample.wav", language="de"
+    )
+    print(f"from_bytes: {transcript.text!r}")
 
 
-async def gpt_transcribe_json_with_logprobs() -> None:
+async def gpt_transcribe_json_with_logprobs(stt: SpeechToText) -> None:
     """gpt-4o-transcribe: json + logprobs, plus prompt/temperature hints."""
-    async with SpeechToText() as stt:
-        response = await stt.transcribe(
-            SAMPLE,
-            model=SpeechToTextModel.GPT_4O_TRANSCRIBE,
-            response_format=SpeechToTextFormat.JSON,
-            language="de",
-            prompt="vocalbin, Transkription",
-            temperature=0.0,
-            include=["logprobs"],
-        )
-    print(f"gpt json+logprobs: {response.text!r}")
+    transcript = await stt.transcribe(
+        SAMPLE,
+        model=SpeechToTextModel.GPT_4O_TRANSCRIBE,
+        response_format=SpeechToTextFormat.JSON,
+        language="de",
+        prompt="vocalbin, Transkription",
+        temperature=0.0,
+        include=["logprobs"],
+    )
+    print(f"gpt json+logprobs: {transcript.text!r}")
 
 
-async def gpt_mini_text() -> None:
+async def gpt_mini_text(stt: SpeechToText) -> None:
     """gpt-4o-mini-transcribe: text format returns the transcript as a plain string."""
-    async with SpeechToText() as stt:
-        response = await stt.transcribe(
-            SAMPLE,
-            model=SpeechToTextModel.GPT_4O_MINI_TRANSCRIBE,
-            response_format=SpeechToTextFormat.TEXT,
-        )
-    print(f"gpt-mini text: raw is str -> {isinstance(response.raw, str)}")
+    transcript = await stt.transcribe(
+        SAMPLE,
+        model=SpeechToTextModel.GPT_4O_MINI_TRANSCRIBE,
+        response_format=SpeechToTextFormat.TEXT,
+    )
+    print(f"gpt-mini text: raw is str -> {isinstance(transcript.raw, str)}")
 
 
-async def diarized() -> None:
+async def diarized(stt: SpeechToText) -> None:
     """gpt-4o-transcribe-diarize: diarized_json adds per-speaker segments in `raw`."""
-    async with SpeechToText() as stt:
-        response = await stt.transcribe(
-            SAMPLE,
-            model=SpeechToTextModel.GPT_4O_TRANSCRIBE_DIARIZE,
-            response_format=SpeechToTextFormat.DIARIZED_JSON,
-            language="de",
-        )
-    print(f"diarized: {response.text!r}")
+    transcript = await stt.transcribe(
+        SAMPLE,
+        model=SpeechToTextModel.GPT_4O_TRANSCRIBE_DIARIZE,
+        response_format=SpeechToTextFormat.DIARIZED_JSON,
+        language="de",
+    )
+    print(f"diarized: {transcript.text!r}")
 
 
-async def whisper_verbose_json_with_timestamps() -> None:
+async def whisper_verbose_json_with_timestamps(stt: SpeechToText) -> None:
     """Use whisper-1 verbose_json for word and segment timestamps."""
-    async with SpeechToText() as stt:
-        response = await stt.transcribe(
-            SAMPLE,
-            model=SpeechToTextModel.WHISPER_1,
-            response_format=SpeechToTextFormat.VERBOSE_JSON,
-            timestamp_granularities=[
-                TimestampGranularity.WORD,
-                TimestampGranularity.SEGMENT,
-            ],
-        )
-    print(f"whisper verbose_json: {response.text!r}")
+    transcript = await stt.transcribe(
+        SAMPLE,
+        model=SpeechToTextModel.WHISPER_1,
+        response_format=SpeechToTextFormat.VERBOSE_JSON,
+        timestamp_granularities=[
+            TimestampGranularity.WORD,
+            TimestampGranularity.SEGMENT,
+        ],
+    )
+    print(f"whisper verbose_json: {transcript.text!r}")
 
 
-async def whisper_subtitle_formats() -> None:
+async def whisper_subtitle_formats(stt: SpeechToText) -> None:
     """whisper-1 additionally supports subtitle formats; text is the raw srt/vtt."""
-    async with SpeechToText() as stt:
-        for fmt in (SpeechToTextFormat.SRT, SpeechToTextFormat.VTT):
-            response = await stt.transcribe(
-                SAMPLE,
-                model=SpeechToTextModel.WHISPER_1,
-                response_format=fmt,
-            )
-            (OUTPUT_DIR / f"transcript.{fmt.value}").write_text(
-                response.text, encoding="utf-8"
-            )
-            print(f"whisper {fmt.value}: {len(response.text)} chars")
+    whisper = stt.with_options(model=SpeechToTextModel.WHISPER_1)
+    for fmt in (SpeechToTextFormat.SRT, SpeechToTextFormat.VTT):
+        transcript = await whisper.transcribe(SAMPLE, response_format=fmt)
+        (OUTPUT_DIR / f"transcript.{fmt.value}").write_text(
+            transcript.text, encoding="utf-8"
+        )
+        print(f"whisper {fmt.value}: {len(transcript.text)} chars")
 
 
-async def _ensure_sample() -> None:
+async def _ensure_sample(client: Client) -> None:
     if SAMPLE.exists():
         return
     OUTPUT_DIR.mkdir(exist_ok=True)
-    async with TextToSpeech() as tts:
-        response = await tts.generate(
-            SAMPLE_TEXT,
-            response_format=TextToSpeechFormat.WAV,
-        )
-    SAMPLE.write_bytes(response.audio)
+    audio = await client.tts(response_format=TextToSpeechFormat.WAV).generate(
+        SAMPLE_TEXT
+    )
+    SAMPLE.write_bytes(audio.data)
     print(f"generated sample: {SAMPLE}")
 
 
 async def main() -> None:
-    await _ensure_sample()
-    await from_path()
-    await from_bytes()
-    await gpt_transcribe_json_with_logprobs()
-    await gpt_mini_text()
-    await diarized()
-    await whisper_verbose_json_with_timestamps()
-    await whisper_subtitle_formats()
+    async with Client() as client:
+        await _ensure_sample(client)
+        stt = client.stt()
+        await from_path(stt)
+        await from_bytes(stt)
+        await gpt_transcribe_json_with_logprobs(stt)
+        await gpt_mini_text(stt)
+        await diarized(stt)
+        await whisper_verbose_json_with_timestamps(stt)
+        await whisper_subtitle_formats(stt)
 
 
 if __name__ == "__main__":

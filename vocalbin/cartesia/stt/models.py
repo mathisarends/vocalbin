@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Self
+from typing import Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -17,8 +17,19 @@ class SpeechToTextEncoding(StrEnum):
     PCM_ALAW = "pcm_alaw"
 
 
+class SpeechToTextOptions(TypedDict, total=False):
+    model: SpeechToTextModel | str
+    encoding: SpeechToTextEncoding
+    sample_rate: int
+    keyterms: list[str] | None
+    turn_start_threshold: float | None
+    turn_eager_end_threshold: float | None
+    turn_end_threshold: float | None
+    turn_end_timeout_ms: float | None
+
+
 class SpeechToTextConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: SpeechToTextModel | str = SpeechToTextModel.INK_2
     encoding: SpeechToTextEncoding = SpeechToTextEncoding.PCM_S16LE

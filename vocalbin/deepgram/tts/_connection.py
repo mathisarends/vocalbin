@@ -5,13 +5,15 @@ from asyncio import sleep
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from deepgram import AsyncDeepgramClient
     from deepgram.speak.v1.socket_client import AsyncV1SocketClient
+
+type _Key = tuple[tuple[str, str], ...]
 
 
 class _FlushLimiter:
@@ -43,31 +45,52 @@ class _Lease:
         await self.connection.send_control(message)
 
 
-class _StreamingConnection:
-    def __init__(self, client: AsyncDeepgramClient) -> None:
-        self._client = client
-        self._connection: AsyncV1SocketClient | None = None
-        self._manager: AbstractAsyncContextManager[AsyncV1SocketClient] | None = None
-        self._params: dict[str, str] | None = None
-        self._stream_lock = asyncio.Lock()
+@dataclass
+class _WarmSocket:
+    params: dict[str, str]
+    # Speak v1 has no context IDs, so one socket carries one request at a time.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    connection: AsyncV1SocketClient | None = None
+    manager: AbstractAsyncContextManager[AsyncV1SocketClient] | None = None
+
+    async def close(self) -> None:
+        manager = self.manager
+        self.manager = None
+        self.connection = None
+        if manager is not None:
+            await manager.__aexit__(None, None, None)
+
+
+class _SocketPool:
+    """Speak sockets of one client.
+
+    Deepgram fixes the voice and audio format per socket, so a socket is kept
+    warm only for options that were connected explicitly; every other request
+    opens its own socket and closes it afterwards.
+    """
+
+    def __init__(self, sdk: AsyncDeepgramClient) -> None:
+        self._sdk = sdk
+        self._warm: dict[_Key, _WarmSocket] = {}
         self._lifecycle_lock = asyncio.Lock()
-        self._reuse = False
         self._temporary: set[AsyncExitStack] = set()
         self._flush_limiter = _FlushLimiter()
         self._closed = False
 
     async def connect(self, params: dict[str, str]) -> None:
-        async with self._stream_lock:
-            await self._get(params)
-            self._reuse = True
+        self._check_open()
+        socket = self._warm.setdefault(_key(params), _WarmSocket(params))
+        async with socket.lock:
+            await self._open(socket)
 
     @asynccontextmanager
     async def acquire(self, params: dict[str, str]) -> AsyncIterator[_Lease]:
-        if not self._reuse:
+        warm = self._warm.get(_key(params))
+        if warm is None:
             async with AsyncExitStack() as socket:
                 async with self._lifecycle_lock:
                     self._check_open()
-                    manager = self._client.speak.v1.connect(**params)
+                    manager = self._sdk.speak.v1.connect(**params)
                     connection = await socket.enter_async_context(manager)
                     self._temporary.add(socket)
                 try:
@@ -76,44 +99,38 @@ class _StreamingConnection:
                     self._temporary.remove(socket)
             return
 
-        # Speak v1 has no context IDs, so one socket carries one request at a time.
-        async with self._stream_lock:
-            lease = _Lease(await self._get(params), self._flush_limiter)
+        async with warm.lock:
+            lease = _Lease(await self._open(warm), self._flush_limiter)
             try:
                 yield lease
             finally:
                 if not lease.complete:
                     async with self._lifecycle_lock:
-                        await self._disconnect()
+                        await warm.close()
 
     def _check_open(self) -> None:
         if self._closed:
-            raise RuntimeError("TextToSpeech has been closed.")
+            raise RuntimeError("The Deepgram client has been closed.")
 
-    async def _get(self, params: dict[str, str]) -> AsyncV1SocketClient:
+    async def _open(self, socket: _WarmSocket) -> AsyncV1SocketClient:
         async with self._lifecycle_lock:
             self._check_open()
-            if self._connection is None or params != self._params:
-                await self._disconnect()
-                manager = self._client.speak.v1.connect(**params)
-                connection = await manager.__aenter__()
-                self._manager = manager
-                self._connection = connection
-                self._params = params.copy()
-            return self._connection
-
-    async def _disconnect(self) -> None:
-        manager = self._manager
-        self._manager = None
-        self._connection = None
-        self._params = None
-        if manager is not None:
-            await manager.__aexit__(None, None, None)
+            if socket.connection is None:
+                manager = self._sdk.speak.v1.connect(**socket.params)
+                socket.connection = await manager.__aenter__()
+                socket.manager = manager
+            return socket.connection
 
     async def aclose(self) -> None:
         async with self._lifecycle_lock:
             self._closed = True
             async with AsyncExitStack() as cleanup:
-                for socket in self._temporary:
-                    cleanup.push_async_callback(socket.aclose)
-                await self._disconnect()
+                for temporary in self._temporary:
+                    cleanup.push_async_callback(temporary.aclose)
+                for warm in self._warm.values():
+                    cleanup.push_async_callback(warm.close)
+            self._warm.clear()
+
+
+def _key(params: dict[str, str]) -> _Key:
+    return tuple(sorted(params.items()))

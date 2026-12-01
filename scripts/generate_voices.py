@@ -109,6 +109,10 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
+    from dotenv import load_dotenv
+
+    # vocalbin reads credentials from the environment only.
+    load_dotenv()
     voices = fetch_public_voices()
     changed = write_voices(voices, args.output)
     action = "Updated" if changed else "Already up to date"

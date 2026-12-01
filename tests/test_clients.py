@@ -11,17 +11,32 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI, omit
 from openai.types.audio import Transcription
+from pydantic import ValidationError
 
+from vocalbin import (
+    Audio,
+    AudioFormat,
+    Container,
+    Encoding,
+    SpeechToTextError,
+    TextToSpeechError,
+    Transcript,
+    ports,
+)
 from vocalbin.openai import (
+    Client,
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextFormat,
     SpeechToTextModel,
+    SpeechToTextOptions,
     TextToSpeech,
     TextToSpeechConfig,
     TextToSpeechFormat,
     TextToSpeechModel,
+    TextToSpeechOptions,
     TextToSpeechVoice,
+    TimestampGranularity,
 )
 
 
@@ -35,7 +50,7 @@ class FakeEndpoint:
         return self.response
 
 
-class FakeClient:
+class FakeSdk:
     def __init__(self, transcription: Any = None, speech: Any = None) -> None:
         self.transcriptions = FakeEndpoint(transcription)
         self.speech = FakeEndpoint(speech)
@@ -49,63 +64,62 @@ class FakeClient:
         self.closed = True
 
 
-async def test_transcribe_bytes_returns_normalized_response() -> None:
-    fake_client = FakeClient(transcription=Transcription(text="Hallo Welt"))
-    service = SpeechToText(client=cast(AsyncOpenAI, fake_client))
+def client_for(sdk: FakeSdk) -> Client:
+    return Client(sdk_client=cast(AsyncOpenAI, sdk))
 
-    response = await service.transcribe(
+
+def test_handles_implement_the_speech_ports() -> None:
+    client = client_for(FakeSdk())
+
+    assert isinstance(client, ports.AsyncClosable)
+    assert isinstance(client.tts(), ports.TextToSpeech)
+    assert isinstance(client.stt(), ports.SpeechToText)
+    assert not isinstance(client.tts(), ports.Connectable)
+    assert isinstance(client.tts(), TextToSpeech)
+    assert isinstance(client.stt(), SpeechToText)
+
+
+@pytest.mark.parametrize(
+    ("options", "config"),
+    [
+        (TextToSpeechOptions, TextToSpeechConfig),
+        (SpeechToTextOptions, SpeechToTextConfig),
+    ],
+)
+def test_option_keywords_mirror_the_validated_config(options: Any, config: Any) -> None:
+    assert set(options.__annotations__) == set(config.model_fields)
+
+
+async def test_transcribe_bytes_returns_a_transcript() -> None:
+    sdk = FakeSdk(transcription=Transcription(text="Hallo Welt"))
+    stt = client_for(sdk).stt()
+
+    transcript = await stt.transcribe(
         b"wave",
         filename="speech.wav",
         model=SpeechToTextModel.GPT_4O_TRANSCRIBE,
         language="de",
     )
 
-    assert response.text == "Hallo Welt"
-    assert not isinstance(response.raw, str)
-    assert response.raw["text"] == "Hallo Welt"
-    call = fake_client.transcriptions.calls[0]
+    assert isinstance(transcript, Transcript)
+    assert transcript.text == "Hallo Welt"
+    assert not isinstance(transcript.raw, str)
+    assert transcript.raw["text"] == "Hallo Welt"
+    call = sdk.transcriptions.calls[0]
     assert call["file"] == ("speech.wav", b"wave")
     assert call["model"] == "gpt-4o-transcribe"
     assert call["language"] == "de"
 
 
 async def test_transcribe_text_format_preserves_string_response() -> None:
-    fake_client = FakeClient(transcription="plain transcript")
-    service = SpeechToText(client=cast(AsyncOpenAI, fake_client))
+    sdk = FakeSdk(transcription="plain transcript")
+    stt = client_for(sdk).stt(response_format=SpeechToTextFormat.TEXT)
 
-    response = await service.transcribe(
-        b"wave",
-        response_format=SpeechToTextFormat.TEXT,
-    )
+    transcript = await stt.transcribe(b"wave")
 
-    assert response.text == "plain transcript"
-    assert response.raw == "plain transcript"
-
-
-async def test_transcribe_accepts_config_and_constructor_defaults() -> None:
-    fake_client = FakeClient(transcription="plain transcript")
-    config = SpeechToTextConfig(response_format=SpeechToTextFormat.TEXT)
-    service = SpeechToText(
-        client=cast(AsyncOpenAI, fake_client),
-        response_format=SpeechToTextFormat.TEXT,
-    )
-
-    default_response = await service.transcribe(b"first")
-    config_response = await service.transcribe(b"second", config=config)
-
-    assert default_response.response_format == SpeechToTextFormat.TEXT
-    assert config_response.response_format == SpeechToTextFormat.TEXT
-
-
-async def test_transcribe_rejects_config_with_flat_parameters() -> None:
-    service = SpeechToText(client=cast(AsyncOpenAI, FakeClient()))
-
-    with pytest.raises(ValueError, match="either 'config' or flat parameters"):
-        await cast(Any, service).transcribe(
-            b"wave",
-            language="de",
-            config=SpeechToTextConfig(),
-        )
+    assert transcript.text == "plain transcript"
+    assert transcript.raw == "plain transcript"
+    assert sdk.transcriptions.calls[0]["response_format"] == "text"
 
 
 @pytest.mark.parametrize(
@@ -120,25 +134,26 @@ async def test_transcribe_rejects_invalid_byte_input(
     filename: str,
     message: str,
 ) -> None:
-    service = SpeechToText(client=cast(AsyncOpenAI, FakeClient()))
+    stt = client_for(FakeSdk()).stt()
 
     with pytest.raises(ValueError, match=message):
-        await service.transcribe(audio, filename=filename)
+        await stt.transcribe(audio, filename=filename)
 
 
 async def test_transcribe_rejects_invalid_paths(tmp_path: Path) -> None:
-    async with SpeechToText(api_key="local") as service:
+    async with Client(api_key="local") as client:
+        stt = client.stt()
         with pytest.raises(ValueError, match="does not exist"):
-            await service.transcribe(tmp_path / "missing.wav")
+            await stt.transcribe(tmp_path / "missing.wav")
         with pytest.raises(ValueError, match="not a file"):
-            await service.transcribe(str(tmp_path))
+            await stt.transcribe(str(tmp_path))
 
 
-async def test_generate_returns_audio_and_content_type() -> None:
-    fake_client = FakeClient(speech=SimpleNamespace(content=b"generated-audio"))
-    service = TextToSpeech(client=cast(AsyncOpenAI, fake_client))
+async def test_generate_returns_audio_with_its_format() -> None:
+    sdk = FakeSdk(speech=SimpleNamespace(content=b"generated-audio"))
+    tts = client_for(sdk).tts()
 
-    response = await service.generate(
+    audio = await tts.generate(
         "Hallo",
         model=TextToSpeechModel.GPT_4O_MINI_TTS,
         voice=TextToSpeechVoice.CEDAR,
@@ -146,193 +161,215 @@ async def test_generate_returns_audio_and_content_type() -> None:
         speed=1.25,
     )
 
-    assert response.audio == b"generated-audio"
-    assert response.content_type == "audio/wav"
-    call = fake_client.speech.calls[0]
+    assert isinstance(audio, Audio)
+    assert audio.data == b"generated-audio"
+    assert audio.content_type == "audio/wav"
+    assert audio.format == AudioFormat(
+        Encoding.PCM_S16LE, 24000, container=Container.WAV
+    )
+    call = sdk.speech.calls[0]
     assert call["input"] == "Hallo"
+    assert call["voice"] == "cedar"
     assert call["response_format"] == "wav"
     assert call["speed"] == 1.25
     assert call["instructions"] is omit
 
 
-async def test_generate_passes_instructions_and_omits_default_speed() -> None:
-    fake_client = FakeClient(speech=SimpleNamespace(content=b"generated-audio"))
-    service = TextToSpeech(client=cast(AsyncOpenAI, fake_client))
+async def test_generate_uses_builtin_defaults() -> None:
+    sdk = FakeSdk(speech=SimpleNamespace(content=b"generated-audio"))
 
-    await service.generate("Hallo", instructions="Calm")
+    audio = await client_for(sdk).tts().generate("Hallo", instructions="Calm")
 
-    call = fake_client.speech.calls[0]
+    call = sdk.speech.calls[0]
+    assert call["model"] == TextToSpeechModel.GPT_4O_MINI_TTS
+    assert call["voice"] == TextToSpeechVoice.MARIN
     assert call["instructions"] == "Calm"
     assert call["speed"] is omit
+    assert audio.format == AudioFormat(Encoding.MP3)
 
 
-async def test_generate_uses_constructor_defaults() -> None:
-    fake_client = FakeClient(speech=SimpleNamespace(content=b"generated-audio"))
-    service = TextToSpeech(
-        client=cast(AsyncOpenAI, fake_client),
-        response_format=TextToSpeechFormat.WAV,
-    )
-
-    response = await service.generate("Hallo")
-
-    assert response.content_type == "audio/wav"
-
-
-async def test_generate_uses_builtin_defaults() -> None:
-    fake_client = FakeClient(speech=SimpleNamespace(content=b"generated-audio"))
-    service = TextToSpeech(client=cast(AsyncOpenAI, fake_client))
-
-    response = await service.generate("Hallo")
-
-    assert response.model == TextToSpeechModel.GPT_4O_MINI_TTS
-    assert response.voice == TextToSpeechVoice.MARIN
-    assert response.response_format == TextToSpeechFormat.MP3
-
-
-async def test_generate_rejects_config_with_flat_parameters() -> None:
-    service = TextToSpeech(client=cast(AsyncOpenAI, FakeClient()))
-
-    with pytest.raises(ValueError, match="either 'config' or flat parameters"):
-        await cast(Any, service).generate(
-            "Hallo",
-            voice=TextToSpeechVoice.CEDAR,
-            config=TextToSpeechConfig(),
-        )
-
-
-async def test_generate_rejects_blank_text() -> None:
-    service = TextToSpeech(client=cast(AsyncOpenAI, FakeClient()))
+async def test_generate_rejects_invalid_text() -> None:
+    tts = client_for(FakeSdk()).tts()
 
     with pytest.raises(ValueError, match="text must not be blank"):
-        await service.generate("   ", config=TextToSpeechConfig())
-
-
-async def test_generate_rejects_text_over_max_length() -> None:
-    service = TextToSpeech(client=cast(AsyncOpenAI, FakeClient()))
-
+        await tts.generate("   ")
     with pytest.raises(ValueError, match="must not exceed 4096 characters"):
-        await service.generate("x" * 4097, config=TextToSpeechConfig())
+        await tts.generate("x" * 4097)
 
 
 @pytest.mark.parametrize(
-    ("response_format", "content_type"),
+    ("response_format", "content_type", "sample_rate"),
     [
-        (TextToSpeechFormat.MP3, "audio/mpeg"),
-        (TextToSpeechFormat.OPUS, "audio/opus"),
-        (TextToSpeechFormat.AAC, "audio/aac"),
-        (TextToSpeechFormat.FLAC, "audio/flac"),
-        (TextToSpeechFormat.WAV, "audio/wav"),
-        (TextToSpeechFormat.PCM, "audio/pcm"),
+        (TextToSpeechFormat.MP3, "audio/mpeg", None),
+        (TextToSpeechFormat.OPUS, "audio/opus", None),
+        (TextToSpeechFormat.AAC, "audio/aac", None),
+        (TextToSpeechFormat.FLAC, "audio/flac", None),
+        (TextToSpeechFormat.WAV, "audio/wav", 24000),
+        (TextToSpeechFormat.PCM, "audio/pcm", 24000),
     ],
 )
-async def test_generate_maps_every_format_to_content_type(
+async def test_generate_describes_every_format(
     response_format: TextToSpeechFormat,
     content_type: str,
+    sample_rate: int | None,
 ) -> None:
-    fake_client = FakeClient(speech=SimpleNamespace(content=b"audio"))
-    service = TextToSpeech(client=cast(AsyncOpenAI, fake_client))
+    sdk = FakeSdk(speech=SimpleNamespace(content=b"audio"))
+    tts = client_for(sdk).tts(response_format=response_format)
 
-    response = await service.generate(
-        "Hallo", config=TextToSpeechConfig(response_format=response_format)
-    )
+    audio = await tts.generate("Hallo")
 
-    assert response.content_type == content_type
-
-
-def test_api_key_and_injected_client_are_mutually_exclusive() -> None:
-    fake_client = FakeClient()
-
-    with pytest.raises(ValueError, match="either 'api_key' or 'client'"):
-        SpeechToText(
-            api_key="explicit-key",
-            client=cast(AsyncOpenAI, fake_client),
-        )
+    assert audio.content_type == content_type
+    assert audio.format.sample_rate == sample_rate
 
 
-async def test_owned_client_is_closed_by_context_manager(
+def test_api_key_and_injected_sdk_client_are_mutually_exclusive() -> None:
+    with pytest.raises(ValueError, match="either 'api_key' or 'sdk_client'"):
+        Client(api_key="explicit-key", sdk_client=cast(AsyncOpenAI, FakeSdk()))
+
+
+async def test_owned_sdk_client_is_closed_by_context_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fake_client = FakeClient()
+    sdk = FakeSdk()
 
-    def create_client(*, api_key: str) -> AsyncOpenAI:
+    def create_sdk(*, api_key: str) -> AsyncOpenAI:
         assert api_key == "explicit-key"
-        return cast(AsyncOpenAI, fake_client)
+        return cast(AsyncOpenAI, sdk)
 
-    monkeypatch.setattr("vocalbin.openai._shared.AsyncOpenAI", create_client)
+    monkeypatch.setattr("vocalbin.openai.client.AsyncOpenAI", create_sdk)
 
-    async with SpeechToText(api_key="explicit-key") as service:
-        assert service.client is fake_client
+    async with Client(api_key="explicit-key") as client:
+        assert client.sdk is sdk
 
-    assert fake_client.closed
-
-
-async def test_injected_client_is_not_closed() -> None:
-    fake_client = FakeClient()
-    service = SpeechToText(client=cast(AsyncOpenAI, fake_client))
-
-    await service.aclose()
-
-    assert fake_client.closed is False
+    assert sdk.closed
 
 
-async def test_transcribe_preserves_constructor_defaults_with_overrides() -> None:
-    client = FakeClient(transcription=Transcription(text="Hallo"))
-    service = SpeechToText(
-        client=cast(Any, client),
+async def test_injected_sdk_client_is_not_closed() -> None:
+    sdk = FakeSdk()
+
+    async with client_for(sdk):
+        pass
+
+    assert sdk.closed is False
+
+
+async def test_handle_options_are_inherited_by_per_call_overrides() -> None:
+    sdk = FakeSdk(transcription=Transcription(text="Hallo"))
+    stt = client_for(sdk).stt(
         model="whisper-1",
         response_format=SpeechToTextFormat.VERBOSE_JSON,
         language="de",
     )
-    await service.transcribe(b"audio", prompt="vocalbin")
-    call = client.transcriptions.calls[0]
+
+    await stt.transcribe(b"audio", prompt="vocalbin")
+
+    call = sdk.transcriptions.calls[0]
     assert call["model"] == "whisper-1"
     assert call["response_format"] == "verbose_json"
     assert call["language"] == "de"
     assert call["prompt"] == "vocalbin"
-    assert service.default_config.prompt is None
+    assert stt.options.prompt is None
 
 
-async def test_generate_preserves_constructor_defaults_with_overrides() -> None:
-    client = FakeClient(speech=SimpleNamespace(content=b"audio"))
-    service = TextToSpeech(
-        client=cast(Any, client),
-        model="tts-1",
-        voice="alloy",
-        response_format=TextToSpeechFormat.WAV,
+async def test_none_clears_an_inherited_option_for_one_call() -> None:
+    sdk = FakeSdk(
+        transcription=Transcription(text="Hallo"),
+        speech=SimpleNamespace(content=b"audio"),
     )
-    response = await service.generate("Hallo", speed=1.2)
-    assert response.model == "tts-1"
-    assert response.voice == "alloy"
-    assert response.content_type == "audio/wav"
-    assert client.speech.calls[0]["speed"] == 1.2
-    assert service.default_config.speed is None
-    replacement = await service.generate("Hallo", config=TextToSpeechConfig())
-    assert replacement.voice == "marin"
+    client = client_for(sdk)
+    tts = client.tts(instructions="Calm", speed=1.2)
+    stt = client.stt(language="de", include=["logprobs"])
+
+    await tts.generate("Hallo", model="tts-1", voice="alloy", instructions=None)
+    await stt.transcribe(b"audio", language=None, include=None)
+
+    assert sdk.speech.calls[-1]["instructions"] is omit
+    assert sdk.speech.calls[-1]["speed"] == 1.2
+    assert tts.options.instructions == "Calm"
+    assert "language" not in sdk.transcriptions.calls[-1]
+    assert "include" not in sdk.transcriptions.calls[-1]
 
 
-async def test_generate_can_reset_instructions_without_changing_defaults() -> None:
-    from vocalbin import RESET
+async def test_with_options_derives_a_handle_on_the_same_client() -> None:
+    sdk = FakeSdk(speech=SimpleNamespace(content=b"audio"))
+    tts = client_for(sdk).tts(voice="alloy", response_format=TextToSpeechFormat.WAV)
 
-    client = FakeClient(speech=SimpleNamespace(content=b"audio"))
-    service = TextToSpeech(client=cast(Any, client), instructions="Calm", speed=1.2)
-    await service.generate("Hallo", instructions=None)
-    assert client.speech.calls[-1]["instructions"] == "Calm"
-    await service.generate("Hallo", model="tts-1", voice="alloy", instructions=RESET)
-    assert client.speech.calls[-1]["instructions"] is omit
-    assert client.speech.calls[-1]["speed"] == 1.2
-    assert service.default_config.instructions == "Calm"
+    fast = tts.with_options(speed=1.5)
+    await fast.generate("Hallo")
 
-
-async def test_transcribe_can_reset_language_and_list_options() -> None:
-    from vocalbin import RESET
-
-    client = FakeClient(transcription=Transcription(text="Hallo"))
-    service = SpeechToText(
-        client=cast(Any, client), language="de", include=["logprobs"]
+    assert fast is not tts
+    assert sdk.speech.calls[0]["voice"] == "alloy"
+    assert sdk.speech.calls[0]["speed"] == 1.5
+    assert tts.options.speed is None
+    assert fast.options == TextToSpeechConfig(
+        voice="alloy", response_format=TextToSpeechFormat.WAV, speed=1.5
     )
-    await service.transcribe(b"audio", language=RESET, include=RESET)
-    assert "language" not in client.transcriptions.calls[-1]
-    assert "include" not in client.transcriptions.calls[-1]
+    stt = client_for(sdk).stt(language="de")
+    assert stt.with_options(prompt="names").options == SpeechToTextConfig(
+        language="de", prompt="names"
+    )
+
+
+def test_invalid_options_fail_when_the_handle_is_created() -> None:
+    client = client_for(FakeSdk())
+
+    with pytest.raises(ValidationError, match="does not support instructions"):
+        client.tts(model="tts-1", voice="alloy", instructions="Calm")
+    with pytest.raises(ValidationError, match="ISO-639-1"):
+        client.stt(language="deutsch")
+    with pytest.raises(ValidationError, match="speed"):
+        client.tts().with_options(speed=9.0)
+
+
+def api_error(status: int) -> httpx2.Response:
+    return httpx2.Response(
+        status,
+        headers={"x-request-id": "req-7"},
+        json={"error": {"message": "quota exceeded", "code": "insufficient_quota"}},
+    )
+
+
+async def test_provider_failures_are_raised_as_vocalbin_errors() -> None:
+    transport = httpx2.MockTransport(lambda request: api_error(429))
+    sdk = AsyncOpenAI(
+        api_key="local",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=transport),
+    )
+
+    async with sdk:
+        client = Client(sdk_client=sdk)
+        with pytest.raises(TextToSpeechError) as generated:
+            await client.tts().generate("Hallo")
+        with pytest.raises(TextToSpeechError) as streamed:
+            await client.tts().stream("Hallo").read()
+        with pytest.raises(SpeechToTextError) as transcribed:
+            await client.stt().transcribe(b"audio")
+
+    for raised in (generated, streamed, transcribed):
+        assert raised.value.provider == "openai"
+        assert raised.value.status_code == 429
+        assert raised.value.error_code == "insufficient_quota"
+        assert raised.value.request_id == "req-7"
+        assert "quota exceeded" in str(raised.value)
+
+
+async def test_connection_failures_are_raised_as_vocalbin_errors() -> None:
+    def fail(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("offline")
+
+    sdk = AsyncOpenAI(
+        api_key="local",
+        max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(fail)),
+    )
+
+    async with sdk:
+        with pytest.raises(TextToSpeechError) as raised:
+            await Client(sdk_client=sdk).tts().generate("Hallo")
+
+    assert raised.value.status_code is None
+    assert raised.value.request_id is None
 
 
 async def test_openai_path_upload_streams_and_rewinds_on_retry(
@@ -411,19 +448,21 @@ async def test_openai_path_upload_streams_and_rewinds_on_retry(
             http_client=http,
         )
         monkeypatch.setattr(Path, "open", open_file)
-        response = await SpeechToText(client=client).transcribe(
-            str(path),
-            config=SpeechToTextConfig(
-                model="whisper-1",
-                response_format=SpeechToTextFormat.VERBOSE_JSON,
-                timestamp_granularities=["word", "segment"],
-                language="de",
-                chunking_strategy={"type": "server_vad"},
-                extra_body={"language": "fr"},
-            ),
+        stt = Client(sdk_client=client).stt(
+            model="whisper-1",
+            response_format=SpeechToTextFormat.VERBOSE_JSON,
+            timestamp_granularities=[
+                TimestampGranularity.WORD,
+                TimestampGranularity.SEGMENT,
+            ],
+            language="de",
+            chunking_strategy={"type": "server_vad"},
+            extra_body={"language": "fr"},
         )
+        response = await stt.transcribe(str(path))
 
     assert response.text == "hello"
+    assert not isinstance(response.raw, str)
     assert response.raw["duration"] == 1.0
     assert attempts == 2
     assert sum(reads) == len(audio) + 64 * 1024
@@ -439,8 +478,8 @@ async def test_openai_path_upload_keeps_plain_text_response(tmp_path: Path) -> N
         return httpx2.Response(200, text="plain transcript")
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
-        service = SpeechToText(client=AsyncOpenAI(api_key="local", http_client=http))
-        result = await service.transcribe(path, response_format=SpeechToTextFormat.TEXT)
+        stt = Client(sdk_client=AsyncOpenAI(api_key="local", http_client=http)).stt()
+        result = await stt.transcribe(path, response_format=SpeechToTextFormat.TEXT)
 
     assert result.text == result.raw == "plain transcript"
 
@@ -464,9 +503,9 @@ async def test_openai_path_upload_closes_file_when_open_is_cancelled(
         files.append(file)
         return file
 
-    async with SpeechToText(api_key="local") as service:
+    async with Client(api_key="local") as client:
         monkeypatch.setattr(Path, "open", open_file)
-        task = asyncio.create_task(service.transcribe(path))
+        task = asyncio.create_task(client.stt().transcribe(path))
         try:
             assert await asyncio.to_thread(opening.wait, 5)
             task.cancel()
@@ -500,9 +539,9 @@ async def test_openai_path_upload_closes_file_when_send_is_cancelled(
         raise AssertionError("Expected cancellation")
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
-        service = SpeechToText(client=AsyncOpenAI(api_key="local", http_client=http))
+        stt = Client(sdk_client=AsyncOpenAI(api_key="local", http_client=http)).stt()
         monkeypatch.setattr(Path, "open", open_file)
-        task = asyncio.create_task(service.transcribe(path))
+        task = asyncio.create_task(stt.transcribe(path))
         async with asyncio.timeout(5):
             await sending.wait()
             task.cancel()

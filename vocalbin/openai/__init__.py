@@ -1,10 +1,11 @@
+from .client import Client
 from .credentials import Credentials
 from .stt import (
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextFormat,
     SpeechToTextModel,
-    SpeechToTextResponse,
+    SpeechToTextOptions,
     TimestampGranularity,
 )
 from .tts import (
@@ -12,22 +13,23 @@ from .tts import (
     TextToSpeechConfig,
     TextToSpeechFormat,
     TextToSpeechModel,
-    TextToSpeechResponse,
+    TextToSpeechOptions,
     TextToSpeechVoice,
 )
 
 __all__ = [
+    "Client",
     "Credentials",
     "SpeechToText",
     "SpeechToTextConfig",
     "SpeechToTextFormat",
     "SpeechToTextModel",
-    "SpeechToTextResponse",
+    "SpeechToTextOptions",
     "TextToSpeech",
     "TextToSpeechConfig",
     "TextToSpeechFormat",
     "TextToSpeechModel",
-    "TextToSpeechResponse",
+    "TextToSpeechOptions",
     "TextToSpeechVoice",
     "TimestampGranularity",
 ]

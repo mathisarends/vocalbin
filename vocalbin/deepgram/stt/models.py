@@ -1,7 +1,9 @@
 from enum import StrEnum
-from typing import Any, Self
+from typing import Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from vocalbin.transcript import Transcript as BaseTranscript
 
 
 class SpeechToTextModel(StrEnum):
@@ -40,8 +42,25 @@ def _keyterms_must_not_be_blank(value: list[str] | None) -> list[str] | None:
     return value
 
 
+class SpeechToTextOptions(TypedDict, total=False):
+    model: SpeechToTextModel | str
+    language: str | None
+    encoding: SpeechToTextEncoding | None
+    sample_rate: int | None
+    keyterms: list[str] | None
+    smart_format: bool | None
+    punctuate: bool | None
+    paragraphs: bool | None
+    utterances: bool | None
+    diarize: bool | None
+    filler_words: bool | None
+    numerals: bool | None
+    profanity_filter: bool | None
+    detect_language: bool | None
+
+
 class SpeechToTextConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: SpeechToTextModel | str = SpeechToTextModel.NOVA_3
     language: str | None = None
@@ -85,17 +104,24 @@ class SpeechToTextConfig(BaseModel):
         return self
 
 
-class SpeechToTextResponse(BaseModel):
-    text: str
-    model: SpeechToTextModel | str
+class Transcript(BaseTranscript):
     request_id: str | None = None
     confidence: float | None = None
     detected_language: str | None = None
-    raw: dict[str, Any]
+
+
+class StreamingSpeechToTextOptions(TypedDict, total=False):
+    model: StreamingSpeechToTextModel | str
+    encoding: StreamingSpeechToTextEncoding
+    sample_rate: int
+    keyterms: list[str] | None
+    eot_threshold: float | None
+    eager_eot_threshold: float | None
+    eot_timeout_ms: int | None
 
 
 class StreamingSpeechToTextConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: StreamingSpeechToTextModel | str = StreamingSpeechToTextModel.FLUX_GENERAL_EN
     encoding: StreamingSpeechToTextEncoding = StreamingSpeechToTextEncoding.LINEAR16

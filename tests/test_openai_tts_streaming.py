@@ -6,8 +6,8 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from vocalbin import RESET
-from vocalbin.openai import TextToSpeech, TextToSpeechConfig, TextToSpeechFormat
+from vocalbin import AudioFormat, Encoding
+from vocalbin.openai import Client, TextToSpeechFormat
 
 
 class GatedAudio(httpx2.AsyncByteStream):
@@ -38,18 +38,16 @@ async def test_openai_tts_stream_yields_before_the_response_finishes() -> None:
         api_key="test",
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
-        tts = TextToSpeech(client=client, instructions="Calm", speed=1.2)
-        stream = tts.stream(
-            "Hallo", response_format=TextToSpeechFormat.PCM, instructions=RESET
-        )
-        try:
+        tts = Client(sdk_client=client).tts(instructions="Calm", speed=1.2)
+        async with tts.stream(
+            "Hallo", response_format=TextToSpeechFormat.PCM, instructions=None
+        ) as stream:
+            assert stream.format == AudioFormat(Encoding.PCM_S16LE, 24000)
             assert await asyncio.wait_for(anext(stream), 10) == b"first"
             assert not audio.release.is_set()
             assert not audio.closed
             audio.release.set()
             assert [chunk async for chunk in stream] == [b"second"]
-        finally:
-            await stream.aclose()
         assert audio.closed
         body = json.loads(requests[0].content)
         assert body == {
@@ -68,9 +66,7 @@ async def test_openai_tts_stream_closes_response_on_early_exit(cancel: bool) -> 
     async with AsyncOpenAI(
         api_key="test", http_client=httpx2.AsyncClient(transport=transport)
     ) as client:
-        stream = TextToSpeech(client=client).stream(
-            "Hallo", config=TextToSpeechConfig()
-        )
+        stream = Client(sdk_client=client).tts().stream("Hallo")
         assert await anext(stream) == b"first"
         try:
             if cancel:
@@ -91,4 +87,23 @@ async def test_openai_tts_stream_closes_response_on_early_exit(cancel: bool) -> 
 async def test_openai_tts_stream_validates_text_before_requesting(text: str) -> None:
     async with AsyncOpenAI(api_key="test") as client:
         with pytest.raises(ValueError):
-            await anext(TextToSpeech(client=client).stream(text))
+            Client(sdk_client=client).tts().stream(text)
+
+
+async def test_openai_tts_stream_cancel_releases_the_response() -> None:
+    audio = GatedAudio()
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, stream=audio))
+    async with AsyncOpenAI(
+        api_key="test", http_client=httpx2.AsyncClient(transport=transport)
+    ) as client:
+        stream = Client(sdk_client=client).tts().stream("Hallo")
+
+        async def play() -> list[bytes]:
+            return [chunk async for chunk in stream]
+
+        playback = asyncio.create_task(play())
+        await audio.waiting.wait()
+        stream.cancel()
+
+        assert await playback == [b"first"]
+        assert audio.closed

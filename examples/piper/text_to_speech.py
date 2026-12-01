@@ -17,7 +17,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from vocalbin.piper import TextToSpeech
+from vocalbin.piper import Client, TextToSpeech
 
 load_dotenv()
 
@@ -25,22 +25,23 @@ OUTPUT_DIR = Path(__file__).parent.parent / "output"
 
 
 async def generate(tts: TextToSpeech, text: str) -> None:
-    response = await tts.generate(text)
+    audio = await tts.generate(text)
 
-    path = _save(response.audio, "piper_generate.pcm")
-    print(f"generate: {len(response.audio)} bytes at {response.sample_rate} Hz")
+    path = _save(audio.data, "piper_generate.pcm")
+    print(f"generate: {len(audio.data)} bytes at {audio.format.sample_rate} Hz")
     print(f"-> {path}")
 
 
 async def stream(tts: TextToSpeech) -> None:
     audio = bytearray()
-    async for chunk in tts.stream(
+    async with tts.stream(
         "Dieser vollständige Text wird als Audiostream übertragen."
-    ):
-        audio.extend(chunk)
+    ) as speech:
+        async for chunk in speech:
+            audio.extend(chunk)
 
     path = _save(audio, "piper_stream.pcm")
-    print(f"stream: {len(audio)} bytes -> {path}")
+    print(f"stream: {len(audio)} bytes, {speech.format} -> {path}")
 
 
 def _save(audio: bytes | bytearray, name: str) -> Path:
@@ -52,7 +53,10 @@ def _save(audio: bytes | bytearray, name: str) -> Path:
 
 async def main() -> None:
     text = sys.argv[1] if len(sys.argv) > 1 else "Hallo aus vocalbin mit Piper!"
-    async with await asyncio.to_thread(TextToSpeech) as tts:
+    async with Client() as client:
+        # Loads the model up front, off the event loop.
+        await client.connect()
+        tts = client.tts()
         await generate(tts, text)
         await stream(tts)
 

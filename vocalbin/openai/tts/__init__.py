@@ -3,7 +3,7 @@ from .models import (
     TextToSpeechConfig,
     TextToSpeechFormat,
     TextToSpeechModel,
-    TextToSpeechResponse,
+    TextToSpeechOptions,
     TextToSpeechVoice,
 )
 
@@ -12,6 +12,6 @@ __all__ = [
     "TextToSpeechConfig",
     "TextToSpeechFormat",
     "TextToSpeechModel",
-    "TextToSpeechResponse",
+    "TextToSpeechOptions",
     "TextToSpeechVoice",
 ]

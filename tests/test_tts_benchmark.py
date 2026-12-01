@@ -20,23 +20,22 @@ class FakeService(AsyncClosable, Connectable):
     async def aclose(self) -> None:
         self.closed = True
 
-    async def stream(self, text: str) -> AsyncGenerator[bytes]:
+    async def stream(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
         self.streams += 1
         try:
-            yield b""
-            yield text.encode()
+            if isinstance(text, str):
+                yield b""
+                yield text.encode()
+            else:
+                async for chunk in text:
+                    yield chunk.encode()
         finally:
             self.stream_closed = True
 
-    async def stream_incremental(
-        self, text: AsyncIterable[str]
-    ) -> AsyncGenerator[bytes]:
-        self.streams += 1
-        try:
-            async for chunk in text:
-                yield chunk.encode()
-        finally:
-            self.stream_closed = True
+
+def fake_service() -> bench.Service:
+    service = FakeService()
+    return bench.Service(service, service)
 
 
 async def test_benchmark_times_the_first_audio_and_drains_the_stream(
@@ -75,10 +74,10 @@ async def test_benchmark_reports_text_availability_separately(
 async def test_benchmark_separates_new_clients_and_preconnected_reuse() -> None:
     clients: list[FakeService] = []
 
-    def build() -> FakeService:
+    def build() -> bench.Service:
         service = FakeService()
         clients.append(service)
-        return service
+        return bench.Service(service, service)
 
     report = await bench.benchmark(bench.Options("fake", runs=3, warmup=2), build)
     assert len(clients) == 4
@@ -102,7 +101,10 @@ async def test_benchmark_closes_clients_after_failed_measurements(mode: str) -> 
 
     service = BrokenService()
     with pytest.raises(RuntimeError, match="failed"):
-        await bench.benchmark(bench.Options("fake", mode=mode, runs=1), lambda: service)
+        await bench.benchmark(
+            bench.Options("fake", mode=mode, runs=1),
+            lambda: bench.Service(service, service),
+        )
     assert service.closed
     assert service.stream_closed
 
@@ -186,26 +188,32 @@ def test_benchmark_builds_the_selected_provider_with_streaming_settings(
     import importlib
 
     module = importlib.import_module(f"vocalbin.{provider}")
-    calls = []
-    monkeypatch.setattr(
-        module, "TextToSpeech", lambda **kwargs: calls.append(kwargs) or kwargs
-    )
+    calls: list[dict[str, object]] = []
+
+    class RecordingClient:
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
+
+        def tts(self, **kwargs: object) -> dict[str, object]:
+            calls.append({**self.kwargs, **kwargs})
+            return calls[-1]
+
+    monkeypatch.setattr(module, "Client", RecordingClient)
     options = bench.Options(
         provider,
         model="test" if provider != "piper" else None,
         voice="voice-id",
         model_path="voice.onnx",
     )
-    settings = bench.create_service(options)
-    assert expected in settings
+    service = bench.create_service(options)
+    assert expected in service.tts
     assert len(calls) == 1
 
 
 async def test_benchmark_produces_text_while_connection_setup_is_waiting() -> None:
     class ConnectingService(FakeService):
-        async def stream_incremental(
-            self, text: AsyncIterable[str]
-        ) -> AsyncGenerator[bytes]:
+        async def stream(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+            assert not isinstance(text, str)
             await asyncio.sleep(0.02)
             async for chunk in text:
                 yield chunk.encode()
@@ -229,7 +237,7 @@ async def test_benchmark_paces_flushes_outside_the_measured_requests(
     options = bench.Options(
         "deepgram", mode="warm", runs=2, warmup=1, text_chunks=("First.", "Second.")
     )
-    report = await bench.benchmark(options, FakeService)
+    report = await bench.benchmark(options, fake_service)
     assert report["request_pause_ms"] == 6200
     assert pauses == [6.2, 6.2]
 
@@ -250,11 +258,11 @@ async def test_benchmark_releases_cold_services_before_constructing_the_next() -
 
     references: list[weakref.ReferenceType[FakeService]] = []
 
-    def build() -> FakeService:
+    def build() -> bench.Service:
         assert all(reference() is None for reference in references)
         service = FakeService()
         references.append(weakref.ref(service))
-        return service
+        return bench.Service(service, service)
 
     await bench.benchmark(bench.Options("fake", runs=2, mode="both"), build)
     assert all(reference() is None for reference in references)

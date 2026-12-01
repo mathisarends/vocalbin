@@ -1,66 +1,38 @@
-from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, Field
 
-from pydantic import BaseModel, Field
+from vocalbin import events
 
 
 class Word(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     word: str
     confidence: float
 
 
-class Connected(BaseModel):
-    type: Literal["connected"] = "connected"
-    request_id: str
-
-
-class TurnStart(BaseModel):
-    type: Literal["turn.start"] = "turn.start"
-    request_id: str
+class _TurnDetails(BaseModel):
     turn_index: int
-    transcript: str
     words: list[Word] = Field(default_factory=list)
     end_of_turn_confidence: float
 
 
-class TurnUpdate(BaseModel):
-    type: Literal["turn.update"] = "turn.update"
-    request_id: str
-    turn_index: int
-    transcript: str
-    words: list[Word] = Field(default_factory=list)
-    end_of_turn_confidence: float
+# Each event extends its provider-neutral counterpart, so code that matches on
+# ``vocalbin.events`` handles Flux turns without knowing about Deepgram.
+class TurnStart(_TurnDetails, events.TurnStart):
+    pass
 
 
-class TurnEagerEnd(BaseModel):
-    type: Literal["turn.eager_end"] = "turn.eager_end"
-    request_id: str
-    turn_index: int
-    transcript: str
-    words: list[Word] = Field(default_factory=list)
-    end_of_turn_confidence: float
+class TurnUpdate(_TurnDetails, events.TurnUpdate):
+    pass
 
 
-class TurnResume(BaseModel):
-    type: Literal["turn.resume"] = "turn.resume"
-    request_id: str
-    turn_index: int
-    transcript: str
-    words: list[Word] = Field(default_factory=list)
-    end_of_turn_confidence: float
+class TurnEagerEnd(_TurnDetails, events.TurnEagerEnd):
+    pass
 
 
-class TurnEnd(BaseModel):
-    type: Literal["turn.end"] = "turn.end"
-    request_id: str
-    turn_index: int
-    transcript: str
-    words: list[Word] = Field(default_factory=list)
-    end_of_turn_confidence: float
+class TurnResume(_TurnDetails, events.TurnResume):
+    pass
 
 
-type TurnEvent = TurnStart | TurnUpdate | TurnEagerEnd | TurnResume | TurnEnd
-
-type Event = Annotated[
-    Connected | TurnEvent,
-    Field(discriminator="type"),
-]
+class TurnEnd(_TurnDetails, events.TurnEnd):
+    pass

@@ -1,17 +1,18 @@
 from . import events
+from .client import Client
 from .credentials import Credentials
-from .shared import DeepgramClientOwner
 from .stt import (
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextEncoding,
-    SpeechToTextError,
     SpeechToTextModel,
-    SpeechToTextResponse,
+    SpeechToTextOptions,
     StreamingSpeechToText,
     StreamingSpeechToTextConfig,
     StreamingSpeechToTextEncoding,
     StreamingSpeechToTextModel,
+    StreamingSpeechToTextOptions,
+    Transcript,
 )
 from .tts import (
     AudioContainer,
@@ -19,31 +20,30 @@ from .tts import (
     FlushMode,
     TextToSpeech,
     TextToSpeechConfig,
-    TextToSpeechError,
     TextToSpeechModel,
-    TextToSpeechResponse,
+    TextToSpeechOptions,
 )
 
 __all__ = [
     "AudioContainer",
     "AudioEncoding",
+    "Client",
     "Credentials",
-    "DeepgramClientOwner",
     "FlushMode",
     "SpeechToText",
     "SpeechToTextConfig",
     "SpeechToTextEncoding",
-    "SpeechToTextError",
     "SpeechToTextModel",
-    "SpeechToTextResponse",
+    "SpeechToTextOptions",
     "StreamingSpeechToText",
     "StreamingSpeechToTextConfig",
     "StreamingSpeechToTextEncoding",
     "StreamingSpeechToTextModel",
+    "StreamingSpeechToTextOptions",
     "TextToSpeech",
     "TextToSpeechConfig",
-    "TextToSpeechError",
     "TextToSpeechModel",
-    "TextToSpeechResponse",
+    "TextToSpeechOptions",
+    "Transcript",
     "events",
 ]

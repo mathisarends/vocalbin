@@ -3,18 +3,16 @@ import asyncio
 from dotenv import load_dotenv
 
 from examples.openai.realtime._terminal import RealtimeTerminal
-from vocalbin.openai.realtime import TranscriberBuilder, events
+from vocalbin.openai.realtime import SemanticVadConfig, Transcriber, events
 
 load_dotenv()
 
 
 async def main() -> None:
-    transcriber = (
-        TranscriberBuilder()
-        .model("gpt-4o-transcribe")
-        .language("de")
-        .semantic_vad(eagerness="medium")
-        .build()
+    transcriber = Transcriber(
+        model="gpt-4o-transcribe",
+        language="de",
+        turn_detection=SemanticVadConfig(eagerness="medium"),
     )
     partial_transcript = ""
 

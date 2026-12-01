@@ -1,19 +1,16 @@
 import asyncio
-import builtins
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from vocalbin import SpeechToTextError, Stream, events
 from vocalbin.cartesia import (
-    SpeechToText,
+    Client,
     SpeechToTextConfig,
     SpeechToTextEncoding,
-    SpeechToTextError,
-)
-from vocalbin.cartesia import (
-    events as cartesia_events,
+    SpeechToTextOptions,
 )
 from vocalbin.cartesia.stt import client as cartesia_stt_clients
 
@@ -69,7 +66,7 @@ class FakeAutoFinalize:
         return self.manager
 
 
-class FakeClient:
+class FakeSdk:
     def __init__(self, connection: FakeConnection) -> None:
         self.auto_finalize = FakeAutoFinalize(connection)
         self.stt = SimpleNamespace(auto_finalize=self.auto_finalize)
@@ -77,6 +74,10 @@ class FakeClient:
 
     async def close(self) -> None:
         self.closed = True
+
+
+def client_for(sdk: FakeSdk) -> Client:
+    return Client(sdk_client=cast(Any, sdk))
 
 
 def event(type_: str, **values: Any) -> SimpleNamespace:
@@ -88,13 +89,17 @@ async def audio_stream(*chunks: bytes) -> AsyncIterator[bytes]:
         yield chunk
 
 
-async def collect(
-    stream: AsyncIterator[Any],
-) -> list[Any]:
+async def collect(stream: AsyncIterator[Any]) -> list[Any]:
     return [event async for event in stream]
 
 
-async def test_cartesia_stt_stream_yields_normalized_turn_events() -> None:
+def test_cartesia_stt_option_keywords_mirror_the_validated_config() -> None:
+    assert set(SpeechToTextOptions.__annotations__) == set(
+        SpeechToTextConfig.model_fields
+    )
+
+
+async def test_cartesia_stt_listen_yields_shared_turn_events() -> None:
     connection = FakeConnection(
         [
             event("connected", request_id="id"),
@@ -105,23 +110,28 @@ async def test_cartesia_stt_stream_yields_normalized_turn_events() -> None:
             event("turn.end", request_id="id", transcript="Hello there"),
         ]
     )
-    fake_client = FakeClient(connection)
-    service = SpeechToText(client=cast(Any, fake_client))
+    sdk = FakeSdk(connection)
+    stt = client_for(sdk).stt()
 
-    events = await collect(service.stream(audio_stream(b"", b"one", b"two")))
+    stream = stt.listen(audio_stream(b"", b"one", b"two"))
+    assert isinstance(stream, Stream)
+    received = await collect(stream)
 
-    assert [type(item) for item in events] == [
-        cartesia_events.Connected,
-        cartesia_events.TurnStart,
-        cartesia_events.TurnUpdate,
-        cartesia_events.TurnEagerEnd,
-        cartesia_events.TurnResume,
-        cartesia_events.TurnEnd,
+    assert [type(item) for item in received] == [
+        events.Connected,
+        events.TurnStart,
+        events.TurnUpdate,
+        events.TurnEagerEnd,
+        events.TurnResume,
+        events.TurnEnd,
     ]
+    assert received[0].request_id == "id"
+    assert received[1].transcript == ""
+    assert received[-1].transcript == "Hello there"
     assert connection.audio == [b"one", b"two"]
     assert connection.commands == [{"type": "close"}]
     assert connection.closed
-    assert fake_client.auto_finalize.calls == [
+    assert sdk.auto_finalize.calls == [
         {
             "model": "ink-2",
             "encoding": "pcm_s16le",
@@ -130,87 +140,33 @@ async def test_cartesia_stt_stream_yields_normalized_turn_events() -> None:
     ]
 
 
-async def test_cartesia_stt_stream_uses_call_config() -> None:
-    connection = FakeConnection([])
-    fake_client = FakeClient(connection)
-    service = SpeechToText(client=cast(Any, fake_client))
-    config = SpeechToTextConfig(
-        keyterms=["vocalbin"],
-        turn_end_timeout_ms=640,
-    )
-
-    assert await collect(service.stream(audio_stream(b"audio"), config=config)) == []
-    assert fake_client.auto_finalize.calls[0]["keyterm"] == ["vocalbin"]
-    assert fake_client.auto_finalize.calls[0]["turn_end_timeout_ms"] == 640
-
-
-async def test_cartesia_stt_stream_accepts_flat_parameters() -> None:
-    connection = FakeConnection([])
-    fake_client = FakeClient(connection)
-    service = SpeechToText(client=cast(Any, fake_client))
+async def test_cartesia_stt_listen_merges_handle_and_call_options() -> None:
+    sdk = FakeSdk(FakeConnection([]))
+    stt = client_for(sdk).stt(sample_rate=48000, keyterms=["vocalbin"])
+    tuned = stt.with_options(turn_end_timeout_ms=640)
 
     assert (
         await collect(
-            service.stream(
-                audio_stream(b"audio"),
-                sample_rate=48000,
-                keyterms=["vocalbin"],
-            )
-        )
-        == []
-    )
-    assert fake_client.auto_finalize.calls[0]["sample_rate"] == 48000
-    assert fake_client.auto_finalize.calls[0]["keyterm"] == ["vocalbin"]
-
-
-async def test_cartesia_stt_stream_uses_constructor_defaults() -> None:
-    connection = FakeConnection([])
-    fake_client = FakeClient(connection)
-    service = SpeechToText(
-        client=cast(Any, fake_client),
-        sample_rate=48000,
-        keyterms=["vocalbin"],
-    )
-
-    assert await collect(service.stream(audio_stream(b"audio"))) == []
-    assert fake_client.auto_finalize.calls[0]["sample_rate"] == 48000
-    assert fake_client.auto_finalize.calls[0]["keyterm"] == ["vocalbin"]
-
-
-async def test_cartesia_stt_stream_accepts_flat_model_and_encoding() -> None:
-    connection = FakeConnection([])
-    fake_client = FakeClient(connection)
-    service = SpeechToText(client=cast(Any, fake_client))
-
-    assert (
-        await collect(
-            service.stream(
+            tuned.listen(
                 audio_stream(b"audio"),
                 model="ink-future",
                 encoding=SpeechToTextEncoding.PCM_F32LE,
+                keyterms=None,
             )
         )
         == []
     )
-    assert fake_client.auto_finalize.calls[0]["model"] == "ink-future"
-    assert fake_client.auto_finalize.calls[0]["encoding"] == "pcm_f32le"
-    assert fake_client.auto_finalize.calls[0]["sample_rate"] == 16000
+    call = sdk.auto_finalize.calls[0]
+    assert call["model"] == "ink-future"
+    assert call["encoding"] == "pcm_f32le"
+    assert call["sample_rate"] == 48000
+    assert call["turn_end_timeout_ms"] == 640
+    assert "keyterm" not in call
+    assert stt.options.keyterms == ["vocalbin"]
+    assert stt.options.turn_end_timeout_ms is None
 
 
-async def test_cartesia_stt_stream_rejects_config_with_flat_parameters() -> None:
-    service = SpeechToText(client=cast(Any, FakeClient(FakeConnection([]))))
-
-    with pytest.raises(ValueError, match="either 'config' or flat parameters"):
-        await collect(
-            service.stream(
-                audio_stream(b"audio"),
-                sample_rate=48000,
-                config=SpeechToTextConfig(),
-            )
-        )
-
-
-async def test_cartesia_stt_stream_waits_for_events_after_sending_audio() -> None:
+async def test_cartesia_stt_listen_waits_for_events_after_sending_audio() -> None:
     class SlowConnection(FakeConnection):
         async def __aiter__(self) -> AsyncIterator[Any]:
             await asyncio.sleep(0.01)
@@ -218,28 +174,37 @@ async def test_cartesia_stt_stream_waits_for_events_after_sending_audio() -> Non
                 yield
 
     connection = SlowConnection([])
-    service = SpeechToText(client=cast(Any, FakeClient(connection)))
+    stt = client_for(FakeSdk(connection)).stt()
 
-    assert await collect(service.stream(audio_stream(b"audio"))) == []
+    assert await collect(stt.listen(audio_stream(b"audio"))) == []
     assert connection.commands == [{"type": "close"}]
 
 
-async def test_cartesia_stt_stream_receives_while_audio_is_still_sending() -> None:
+async def test_cartesia_stt_listen_receives_while_audio_is_still_sending() -> None:
     async def slow_audio() -> AsyncIterator[bytes]:
         await asyncio.sleep(0.01)
         yield b"audio"
 
     connection = FakeConnection([event("connected", request_id="id")])
-    service = SpeechToText(client=cast(Any, FakeClient(connection)))
+    stt = client_for(FakeSdk(connection)).stt()
 
-    events = await collect(service.stream(slow_audio()))
+    received = await collect(stt.listen(slow_audio()))
 
-    assert len(events) == 1
-    assert isinstance(events[0], cartesia_events.Connected)
+    assert len(received) == 1
+    assert isinstance(received[0], events.Connected)
     assert connection.closed
 
 
-async def test_cartesia_stt_stream_raises_typed_provider_error() -> None:
+@pytest.mark.parametrize(
+    ("doc_url", "message"),
+    [
+        ("https://docs.cartesia.ai", r"Invalid model \(see https://docs.cartesia.ai\)"),
+        (None, "Invalid model$"),
+    ],
+)
+async def test_cartesia_stt_listen_raises_typed_provider_error(
+    doc_url: str | None, message: str
+) -> None:
     connection = FakeConnection(
         [
             event(
@@ -248,39 +213,53 @@ async def test_cartesia_stt_stream_raises_typed_provider_error() -> None:
                 error_code="model_not_found",
                 status_code=400,
                 request_id="id",
-                doc_url="https://docs.cartesia.ai",
+                doc_url=doc_url,
             )
         ]
     )
-    service = SpeechToText(client=cast(Any, FakeClient(connection)))
+    stt = client_for(FakeSdk(connection)).stt()
 
-    with pytest.raises(SpeechToTextError, match="Invalid model") as error:
-        await collect(service.stream(audio_stream(b"audio")))
+    with pytest.raises(SpeechToTextError, match=message) as error:
+        await collect(stt.listen(audio_stream(b"audio")))
 
+    assert error.value.provider == "cartesia"
     assert error.value.error_code == "model_not_found"
     assert error.value.status_code == 400
     assert error.value.request_id == "id"
-    assert error.value.doc_url == "https://docs.cartesia.ai"
     assert connection.closed
 
 
-async def test_cartesia_stt_stream_rejects_empty_audio() -> None:
+async def test_cartesia_stt_sdk_failures_are_raised_as_vocalbin_errors(
+    cartesia_error: Any,
+) -> None:
+    failure = cartesia_error("lost")
+    connection = FakeConnection([], send_error=failure)
+    stt = client_for(FakeSdk(connection)).stt()
+
+    with pytest.raises(SpeechToTextError, match="lost") as error:
+        await collect(stt.listen(audio_stream(b"audio")))
+
+    assert error.value.__cause__ is failure
+    assert connection.closed
+
+
+async def test_cartesia_stt_listen_rejects_empty_audio() -> None:
     connection = FakeConnection([])
-    service = SpeechToText(client=cast(Any, FakeClient(connection)))
+    stt = client_for(FakeSdk(connection)).stt()
 
     with pytest.raises(ValueError, match="at least one non-empty chunk"):
-        await collect(service.stream(audio_stream(b"")))
+        await collect(stt.listen(audio_stream(b"")))
 
     assert connection.commands == []
     assert connection.closed
 
 
-async def test_cartesia_stt_stream_propagates_sender_errors() -> None:
+async def test_cartesia_stt_listen_propagates_sender_errors() -> None:
     connection = FakeConnection([], send_error=RuntimeError("socket failed"))
-    service = SpeechToText(client=cast(Any, FakeClient(connection)))
+    stt = client_for(FakeSdk(connection)).stt()
 
     with pytest.raises(RuntimeError, match="socket failed"):
-        await collect(service.stream(audio_stream(b"audio")))
+        await collect(stt.listen(audio_stream(b"audio")))
 
     assert connection.closed
 
@@ -292,102 +271,31 @@ async def test_cartesia_stt_consumer_can_stop_early() -> None:
             event("turn.start", request_id="id"),
         ]
     )
-    service = SpeechToText(client=cast(Any, FakeClient(connection)))
-    stream = service.stream(audio_stream(b"audio"))
+    stt = client_for(FakeSdk(connection)).stt()
 
-    assert isinstance(await anext(stream), cartesia_events.Connected)
-    await stream.aclose()
+    async with stt.listen(audio_stream(b"audio")) as turns:
+        async for received in turns:
+            assert isinstance(received, events.Connected)
+            break
 
     assert connection.closed
 
 
-async def test_cartesia_stt_context_manager_closes_owned_client(
+async def test_cartesia_stt_closes_the_client_it_owns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    connection = FakeConnection([])
-    fake_client = FakeClient(connection)
+    sdk = FakeSdk(FakeConnection([]))
     monkeypatch.setenv("CARTESIA_API_KEY", "environment-key")
+    monkeypatch.setattr(
+        "vocalbin.cartesia.client._create_sdk_client", lambda api_key: sdk
+    )
 
-    def create_client(api_key: str) -> Any:
-        assert api_key == "environment-key"
-        return fake_client
+    async with Client() as client:
+        await collect(client.stt().listen(audio_stream(b"audio")))
 
-    monkeypatch.setattr(cartesia_stt_clients, "_create_client", create_client)
-
-    async with SpeechToText() as service:
-        await collect(service.stream(audio_stream(b"audio")))
-
-    assert fake_client.closed
-
-
-async def test_cartesia_stt_injected_client_is_not_closed() -> None:
-    fake_client = FakeClient(FakeConnection([]))
-    service = SpeechToText(client=cast(Any, fake_client))
-
-    await service.aclose()
-
-    assert not fake_client.closed
-
-
-def test_cartesia_stt_api_key_and_client_are_mutually_exclusive() -> None:
-    with pytest.raises(ValueError, match="either 'api_key' or 'client'"):
-        SpeechToText(
-            api_key="key",
-            client=cast(Any, FakeClient(FakeConnection([]))),
-        )
-
-
-def test_cartesia_stt_create_client_uses_official_sdk(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    original_import = builtins.__import__
-
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "cartesia":
-            return SimpleNamespace(
-                AsyncCartesia=lambda *, api_key: SimpleNamespace(api_key=api_key)
-            )
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
-    client = cartesia_stt_clients._create_client("key")
-
-    assert client.api_key == "key"
-
-
-def test_cartesia_stt_create_client_explains_missing_dependency(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    original_import = builtins.__import__
-
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "cartesia":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
-
-    with pytest.raises(ImportError, match=r"vocalbin\[cartesia\]"):
-        cartesia_stt_clients._create_client("key")
-
-
-async def test_cartesia_stt_stop_task_cancels_pending_task() -> None:
-    task = asyncio.create_task(asyncio.sleep(60))
-
-    await cartesia_stt_clients._stop_task(task)
-
-    assert task.cancelled()
+    assert sdk.closed
 
 
 def test_cartesia_stt_rejects_unknown_provider_event() -> None:
     with pytest.raises(ValueError, match="Unsupported Cartesia STT event type"):
         cartesia_stt_clients._normalize_event(cast(Any, event("future.event")))
-
-
-async def test_cartesia_stt_overrides_preserve_audio_format() -> None:
-    client = FakeClient(FakeConnection([]))
-    service = SpeechToText(client=cast(Any, client), sample_rate=48000)
-    await collect(service.stream(audio_stream(b"audio"), keyterms=["vocalbin"]))
-    assert client.auto_finalize.calls[0]["sample_rate"] == 48000
-    assert client.auto_finalize.calls[0]["keyterm"] == ["vocalbin"]

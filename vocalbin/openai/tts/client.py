@@ -1,152 +1,78 @@
-from collections.abc import AsyncGenerator
-from typing import Any, overload
+from __future__ import annotations
 
-from openai import AsyncOpenAI, omit
+from collections.abc import AsyncGenerator
+from typing import TYPE_CHECKING, Any, Self, Unpack
+
+from openai import omit
 
 from vocalbin import ports
-from vocalbin.openai._shared import _OpenAIClientOwner
+from vocalbin._handles import OptionsHandle
+from vocalbin.audio import Audio, AudioFormat, Container, Encoding
+from vocalbin.errors import TextToSpeechError
+from vocalbin.openai._errors import translate_errors
 from vocalbin.openai.tts.models import (
     TextToSpeechConfig,
     TextToSpeechFormat,
-    TextToSpeechModel,
-    TextToSpeechResponse,
-    TextToSpeechVoice,
+    TextToSpeechOptions,
 )
-from vocalbin.ports import Reset, merge_config
+from vocalbin.streams import SpeechStream
+
+if TYPE_CHECKING:
+    from vocalbin.openai.client import Client
 
 _MAX_TEXT_LENGTH = 4096
+_PCM_SAMPLE_RATE = 24000
 
-_CONTENT_TYPES = {
-    "mp3": "audio/mpeg",
-    "opus": "audio/opus",
-    "aac": "audio/aac",
-    "flac": "audio/flac",
-    "wav": "audio/wav",
-    "pcm": "audio/pcm",
+_AUDIO_FORMATS = {
+    TextToSpeechFormat.MP3: AudioFormat(Encoding.MP3),
+    TextToSpeechFormat.OPUS: AudioFormat(Encoding.OPUS),
+    TextToSpeechFormat.AAC: AudioFormat(Encoding.AAC),
+    TextToSpeechFormat.FLAC: AudioFormat(Encoding.FLAC),
+    TextToSpeechFormat.WAV: AudioFormat(
+        Encoding.PCM_S16LE, _PCM_SAMPLE_RATE, container=Container.WAV
+    ),
+    TextToSpeechFormat.PCM: AudioFormat(Encoding.PCM_S16LE, _PCM_SAMPLE_RATE),
 }
 
 
-class TextToSpeech(
-    _OpenAIClientOwner,
-    ports.TextToSpeech[TextToSpeechConfig, TextToSpeechResponse],
-    ports.StreamingTextToSpeech[TextToSpeechConfig, bytes],
-):
-    def __init__(
-        self,
-        api_key: str | None = None,
-        *,
-        client: AsyncOpenAI | None = None,
-        model: TextToSpeechModel | str = TextToSpeechModel.GPT_4O_MINI_TTS,
-        voice: TextToSpeechVoice | str = TextToSpeechVoice.MARIN,
-        response_format: TextToSpeechFormat = TextToSpeechFormat.MP3,
-        instructions: str | None = None,
-        speed: float | None = None,
-    ) -> None:
-        super().__init__(api_key, client)
-        self.default_config = TextToSpeechConfig(
-            model=model,
-            voice=voice,
-            response_format=response_format,
-            instructions=instructions,
-            speed=speed,
-        )
+class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpeech):
+    def __init__(self, client: Client, **options: Unpack[TextToSpeechOptions]) -> None:
+        super().__init__(client, TextToSpeechConfig, options)
 
-    @overload
-    async def generate(
-        self,
-        text: str,
-        *,
-        model: TextToSpeechModel | str | Reset = TextToSpeechModel.GPT_4O_MINI_TTS,
-        voice: TextToSpeechVoice | str | Reset = TextToSpeechVoice.MARIN,
-        response_format: TextToSpeechFormat | Reset = TextToSpeechFormat.MP3,
-        instructions: str | Reset | None = None,
-        speed: float | Reset | None = None,
-    ) -> TextToSpeechResponse: ...
-
-    @overload
-    async def generate(
-        self, text: str, *, config: TextToSpeechConfig | None = None
-    ) -> TextToSpeechResponse: ...
+    def with_options(self, **overrides: Unpack[TextToSpeechOptions]) -> Self:
+        return self._derive(overrides)
 
     async def generate(
-        self,
-        text: str,
-        *,
-        model: TextToSpeechModel | str | Reset | None = None,
-        voice: TextToSpeechVoice | str | Reset | None = None,
-        response_format: TextToSpeechFormat | Reset | None = None,
-        instructions: str | Reset | None = None,
-        speed: float | Reset | None = None,
-        config: TextToSpeechConfig | None = None,
-    ) -> TextToSpeechResponse:
-        text = _require_valid_text(text)
-        resolved_config = _resolve_tts_config(
-            config=config,
-            default_config=self.default_config,
-            model=model,
-            voice=voice,
-            response_format=response_format,
-            instructions=instructions,
-            speed=speed,
-        )
-        result = await self.client.audio.speech.create(
-            **_request_params(text, resolved_config)
-        )
+        self, text: str, **overrides: Unpack[TextToSpeechOptions]
+    ) -> Audio:
+        config = self._resolve(overrides)
+        params = _request_params(text, config)
+        with translate_errors(TextToSpeechError):
+            result = await self._client.sdk.audio.speech.create(**params)
+        return Audio(result.content, _AUDIO_FORMATS[config.response_format])
 
-        return TextToSpeechResponse(
-            audio=result.content,
-            model=resolved_config.model,
-            voice=resolved_config.voice,
-            response_format=resolved_config.response_format,
-            content_type=_CONTENT_TYPES[resolved_config.response_format],
-        )
-
-    @overload
     def stream(
-        self,
-        text: str,
-        *,
-        model: TextToSpeechModel | str | Reset = TextToSpeechModel.GPT_4O_MINI_TTS,
-        voice: TextToSpeechVoice | str | Reset = TextToSpeechVoice.MARIN,
-        response_format: TextToSpeechFormat | Reset = TextToSpeechFormat.MP3,
-        instructions: str | Reset | None = None,
-        speed: float | Reset | None = None,
-    ) -> AsyncGenerator[bytes]: ...
-
-    @overload
-    def stream(
-        self, text: str, *, config: TextToSpeechConfig | None = None
-    ) -> AsyncGenerator[bytes]: ...
-
-    async def stream(
-        self,
-        text: str,
-        *,
-        model: TextToSpeechModel | str | Reset | None = None,
-        voice: TextToSpeechVoice | str | Reset | None = None,
-        response_format: TextToSpeechFormat | Reset | None = None,
-        instructions: str | Reset | None = None,
-        speed: float | Reset | None = None,
-        config: TextToSpeechConfig | None = None,
-    ) -> AsyncGenerator[bytes]:
-        text = _require_valid_text(text)
-        resolved_config = _resolve_tts_config(
-            config=config,
-            default_config=self.default_config,
-            model=model,
-            voice=voice,
-            response_format=response_format,
-            instructions=instructions,
-            speed=speed,
+        self, text: str, **overrides: Unpack[TextToSpeechOptions]
+    ) -> SpeechStream:
+        config = self._resolve(overrides)
+        params = _request_params(text, config)
+        return SpeechStream(
+            self._stream(params), _AUDIO_FORMATS[config.response_format]
         )
-        async with self.client.audio.speech.with_streaming_response.create(
-            **_request_params(text, resolved_config)
-        ) as response:
-            async for chunk in response.iter_bytes():
-                yield chunk
+
+    async def _stream(self, params: dict[str, Any]) -> AsyncGenerator[bytes]:
+        speech = self._client.sdk.audio.speech
+        with translate_errors(TextToSpeechError):
+            async with speech.with_streaming_response.create(**params) as response:
+                async for chunk in response.iter_bytes():
+                    yield chunk
 
 
 def _request_params(text: str, config: TextToSpeechConfig) -> dict[str, Any]:
+    if not text.strip():
+        raise ValueError("text must not be blank")
+    if len(text) > _MAX_TEXT_LENGTH:
+        raise ValueError(f"text must not exceed {_MAX_TEXT_LENGTH} characters")
     return {
         "input": text,
         "model": config.model,
@@ -157,43 +83,3 @@ def _request_params(text: str, config: TextToSpeechConfig) -> dict[str, Any]:
         "response_format": config.response_format,
         "speed": config.speed if config.speed is not None else omit,
     }
-
-
-def _require_valid_text(text: str) -> str:
-    if not text.strip():
-        raise ValueError("text must not be blank")
-    if len(text) > _MAX_TEXT_LENGTH:
-        raise ValueError(f"text must not exceed {_MAX_TEXT_LENGTH} characters")
-    return text
-
-
-def _resolve_tts_config(
-    *,
-    config: TextToSpeechConfig | None,
-    default_config: TextToSpeechConfig | None,
-    model: TextToSpeechModel | str | Reset | None,
-    voice: TextToSpeechVoice | str | Reset | None,
-    response_format: TextToSpeechFormat | Reset | None,
-    instructions: str | Reset | None,
-    speed: float | Reset | None,
-) -> TextToSpeechConfig:
-    flat_values = (model, voice, response_format, instructions, speed)
-    has_flat_values = any(value is not None for value in flat_values)
-    if config is not None:
-        if has_flat_values:
-            raise ValueError("Pass either 'config' or flat parameters, not both.")
-        return config
-    if not has_flat_values and default_config is not None:
-        return default_config
-
-    values: dict[str, Any] = {
-        "instructions": instructions,
-        "speed": speed,
-    }
-    if model is not None:
-        values["model"] = model
-    if voice is not None:
-        values["voice"] = voice
-    if response_format is not None:
-        values["response_format"] = response_format
-    return merge_config(default_config, TextToSpeechConfig, values)

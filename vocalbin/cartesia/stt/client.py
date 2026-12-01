@@ -2,297 +2,120 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
-from contextlib import suppress
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, Any, Self, Unpack
 
-from vocalbin import ports
-from vocalbin.cartesia.credentials import Credentials
-from vocalbin.cartesia.events import (
-    Connected,
-    Event,
-    TurnEagerEnd,
-    TurnEnd,
-    TurnResume,
-    TurnStart,
-    TurnUpdate,
-)
-from vocalbin.cartesia.stt.models import (
-    SpeechToTextConfig,
-    SpeechToTextEncoding,
-    SpeechToTextModel,
-)
-from vocalbin.ports import Reset, merge_config
+from vocalbin import events, ports
+from vocalbin._handles import OptionsHandle
+from vocalbin._tasks import stop_task
+from vocalbin.cartesia._errors import translate_errors
+from vocalbin.cartesia.stt.models import SpeechToTextConfig, SpeechToTextOptions
+from vocalbin.errors import SpeechToTextError
+from vocalbin.streams import Stream
 
 if TYPE_CHECKING:
-    from cartesia import AsyncCartesia
     from cartesia.resources.stt.auto_finalize import (
         AsyncAutoFinalizeResourceConnection,
     )
     from cartesia.types.stt import STTAutoFinalizeWebsocketResponse
 
+    from vocalbin.cartesia.client import Client
 
-class SpeechToTextError(RuntimeError):
-    def __init__(
-        self,
-        message: str,
-        *,
-        error_code: str | None = None,
-        status_code: int | None = None,
-        request_id: str | None = None,
-        doc_url: str | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.error_code = error_code
-        self.status_code = status_code
-        self.request_id = request_id
-        self.doc_url = doc_url
+_EVENTS: dict[str, type[events.Event]] = {
+    "connected": events.Connected,
+    "turn.start": events.TurnStart,
+    "turn.update": events.TurnUpdate,
+    "turn.eager_end": events.TurnEagerEnd,
+    "turn.resume": events.TurnResume,
+    "turn.end": events.TurnEnd,
+}
 
 
 class SpeechToText(
-    ports.AsyncClosable, ports.StreamingSpeechToText[SpeechToTextConfig, Event]
+    OptionsHandle["Client", SpeechToTextConfig], ports.StreamingSpeechToText
 ):
-    def __init__(
-        self,
-        api_key: str | None = None,
-        *,
-        client: AsyncCartesia | None = None,
-        model: SpeechToTextModel | str = SpeechToTextModel.INK_2,
-        encoding: SpeechToTextEncoding = SpeechToTextEncoding.PCM_S16LE,
-        sample_rate: int = 16000,
-        keyterms: list[str] | None = None,
-        turn_start_threshold: float | None = None,
-        turn_eager_end_threshold: float | None = None,
-        turn_end_threshold: float | None = None,
-        turn_end_timeout_ms: float | None = None,
-    ) -> None:
-        if api_key is not None and client is not None:
-            raise ValueError("Pass either 'api_key' or 'client', not both.")
-        owns_client = client is None
-        if client is None:
-            resolved_api_key = (
-                api_key
-                if api_key is not None
-                else Credentials().api_key.get_secret_value()
-            )
-            client = _create_client(resolved_api_key)
-        self.client = client
-        self.default_config = SpeechToTextConfig(
-            model=model,
-            encoding=encoding,
-            sample_rate=sample_rate,
-            keyterms=keyterms,
-            turn_start_threshold=turn_start_threshold,
-            turn_eager_end_threshold=turn_eager_end_threshold,
-            turn_end_threshold=turn_end_threshold,
-            turn_end_timeout_ms=turn_end_timeout_ms,
-        )
-        self._owns_client = owns_client
+    def __init__(self, client: Client, **options: Unpack[SpeechToTextOptions]) -> None:
+        super().__init__(client, SpeechToTextConfig, options)
 
-    @overload
-    def stream(
+    def with_options(self, **overrides: Unpack[SpeechToTextOptions]) -> Self:
+        return self._derive(overrides)
+
+    def listen(
         self,
         audio: AsyncIterable[bytes],
-        *,
-        model: SpeechToTextModel | str | Reset = SpeechToTextModel.INK_2,
-        encoding: SpeechToTextEncoding | Reset = SpeechToTextEncoding.PCM_S16LE,
-        sample_rate: int | Reset = 16000,
-        keyterms: list[str] | Reset | None = None,
-        turn_start_threshold: float | Reset | None = None,
-        turn_eager_end_threshold: float | Reset | None = None,
-        turn_end_threshold: float | Reset | None = None,
-        turn_end_timeout_ms: float | Reset | None = None,
-    ) -> AsyncGenerator[Event]: ...
+        **overrides: Unpack[SpeechToTextOptions],
+    ) -> Stream[events.Event]:
+        return Stream(self._listen(self._resolve(overrides), audio))
 
-    @overload
-    def stream(
-        self,
-        audio: AsyncIterable[bytes],
-        *,
-        config: SpeechToTextConfig | None = None,
-    ) -> AsyncGenerator[Event]: ...
-
-    async def stream(
-        self,
-        audio: AsyncIterable[bytes],
-        *,
-        model: SpeechToTextModel | str | Reset | None = None,
-        encoding: SpeechToTextEncoding | Reset | None = None,
-        sample_rate: int | Reset | None = None,
-        keyterms: list[str] | Reset | None = None,
-        turn_start_threshold: float | Reset | None = None,
-        turn_eager_end_threshold: float | Reset | None = None,
-        turn_end_threshold: float | Reset | None = None,
-        turn_end_timeout_ms: float | Reset | None = None,
-        config: SpeechToTextConfig | None = None,
-    ) -> AsyncGenerator[Event]:
-        resolved_config = _resolve_call_config(
-            config=config,
-            default_config=self.default_config,
-            model=model,
-            encoding=encoding,
-            sample_rate=sample_rate,
-            keyterms=keyterms,
-            turn_start_threshold=turn_start_threshold,
-            turn_eager_end_threshold=turn_eager_end_threshold,
-            turn_end_threshold=turn_end_threshold,
-            turn_end_timeout_ms=turn_end_timeout_ms,
-        )
-        manager = self.client.stt.auto_finalize.websocket(
-            **resolved_config.model_dump(
-                exclude_none=True,
-                mode="json",
-                by_alias=True,
-            )
+    async def _listen(
+        self, config: SpeechToTextConfig, audio: AsyncIterable[bytes]
+    ) -> AsyncGenerator[events.Event]:
+        manager = self._client.sdk.stt.auto_finalize.websocket(
+            **config.model_dump(exclude_none=True, mode="json", by_alias=True)
         )
 
-        async with manager as connection:
-            sender = asyncio.create_task(self._send_audio(connection, audio))
-            responses = connection.__aiter__()
-            receiver = asyncio.ensure_future(anext(responses))
-            sender_pending = True
+        with translate_errors(SpeechToTextError):
+            async with manager as connection:
+                sender = asyncio.create_task(_send_audio(connection, audio))
+                responses = connection.__aiter__()
+                receiver = asyncio.ensure_future(anext(responses))
+                sender_pending = True
 
-            try:
-                while True:
-                    pending: set[asyncio.Future[Any]] = {receiver}
-                    if sender_pending:
-                        pending.add(sender)
-                    done, _ = await asyncio.wait(
-                        pending, return_when=asyncio.FIRST_COMPLETED
-                    )
-
-                    if sender in done:
-                        sender_pending = False
-                        sender.result()
-
-                    if receiver not in done:
-                        continue
-                    try:
-                        event = receiver.result()
-                    except StopAsyncIteration:
-                        break
-
-                    if event.type == "error":
-                        raise SpeechToTextError(
-                            event.message,
-                            error_code=event.error_code,
-                            status_code=event.status_code,
-                            request_id=event.request_id,
-                            doc_url=event.doc_url,
+                try:
+                    while True:
+                        pending: set[asyncio.Future[Any]] = {receiver}
+                        if sender_pending:
+                            pending.add(sender)
+                        done, _ = await asyncio.wait(
+                            pending, return_when=asyncio.FIRST_COMPLETED
                         )
-                    yield _normalize_event(event)
-                    receiver = asyncio.ensure_future(anext(responses))
-            finally:
-                await _stop_task(receiver)
-                await _stop_task(sender)
 
-    async def _send_audio(
-        self,
-        connection: AsyncAutoFinalizeResourceConnection,
-        audio: AsyncIterable[bytes],
-    ) -> None:
-        sent_audio = False
-        async for chunk in audio:
-            if not chunk:
-                continue
-            await connection.send_raw(chunk)
-            sent_audio = True
-        if not sent_audio:
-            raise ValueError(
-                "The audio stream must contain at least one non-empty chunk."
-            )
-        await connection.send({"type": "close"})
+                        if sender in done:
+                            sender_pending = False
+                            sender.result()
 
-    async def aclose(self) -> None:
-        if self._owns_client:
-            await self.client.close()
+                        if receiver not in done:
+                            continue
+                        try:
+                            message = receiver.result()
+                        except StopAsyncIteration:
+                            break
+
+                        yield _normalize_event(message)
+                        receiver = asyncio.ensure_future(anext(responses))
+                finally:
+                    await stop_task(receiver)
+                    await stop_task(sender)
 
 
-def _create_client(api_key: str) -> AsyncCartesia:
-    try:
-        from cartesia import AsyncCartesia
-    except ImportError as exc:
-        raise ImportError("Cartesia support requires `vocalbin[cartesia]`.") from exc
-    return AsyncCartesia(api_key=api_key)
+async def _send_audio(
+    connection: AsyncAutoFinalizeResourceConnection,
+    audio: AsyncIterable[bytes],
+) -> None:
+    sent_audio = False
+    async for chunk in audio:
+        if not chunk:
+            continue
+        await connection.send_raw(chunk)
+        sent_audio = True
+    if not sent_audio:
+        raise ValueError("The audio stream must contain at least one non-empty chunk.")
+    await connection.send({"type": "close"})
 
 
-def _resolve_call_config(
-    *,
-    config: SpeechToTextConfig | None,
-    default_config: SpeechToTextConfig,
-    model: SpeechToTextModel | str | Reset | None,
-    encoding: SpeechToTextEncoding | Reset | None,
-    sample_rate: int | Reset | None,
-    keyterms: list[str] | Reset | None,
-    turn_start_threshold: float | Reset | None,
-    turn_eager_end_threshold: float | Reset | None,
-    turn_end_threshold: float | Reset | None,
-    turn_end_timeout_ms: float | Reset | None,
-) -> SpeechToTextConfig:
-    flat_values = (
-        model,
-        encoding,
-        sample_rate,
-        keyterms,
-        turn_start_threshold,
-        turn_eager_end_threshold,
-        turn_end_threshold,
-        turn_end_timeout_ms,
+def _normalize_event(message: STTAutoFinalizeWebsocketResponse) -> events.Event:
+    if message.type == "error":
+        doc_url = getattr(message, "doc_url", None)
+        raise SpeechToTextError(
+            f"{message.message} (see {doc_url})" if doc_url else message.message,
+            provider="cartesia",
+            error_code=message.error_code,
+            status_code=message.status_code,
+            request_id=message.request_id,
+        )
+    event_type = _EVENTS.get(message.type)
+    if event_type is None:
+        raise ValueError(f"Unsupported Cartesia STT event type: {message.type}")
+    return event_type(
+        request_id=message.request_id,
+        transcript=getattr(message, "transcript", None) or "",
     )
-    has_flat_values = any(value is not None for value in flat_values)
-    if config is not None:
-        if has_flat_values:
-            raise ValueError("Pass either 'config' or flat parameters, not both.")
-        return config
-    if not has_flat_values:
-        return default_config
-
-    values: dict[str, Any] = {
-        "keyterms": keyterms,
-        "turn_start_threshold": turn_start_threshold,
-        "turn_eager_end_threshold": turn_eager_end_threshold,
-        "turn_end_threshold": turn_end_threshold,
-        "turn_end_timeout_ms": turn_end_timeout_ms,
-    }
-    if model is not None:
-        values["model"] = model
-    if encoding is not None:
-        values["encoding"] = encoding
-    if sample_rate is not None:
-        values["sample_rate"] = sample_rate
-    return merge_config(default_config, SpeechToTextConfig, values)
-
-
-async def _stop_task(task: asyncio.Future[Any]) -> None:
-    if not task.done():
-        task.cancel()
-    with suppress(Exception, asyncio.CancelledError):
-        await task
-
-
-def _normalize_event(
-    event: STTAutoFinalizeWebsocketResponse,
-) -> Event:
-    match event.type:
-        case "connected":
-            return Connected(request_id=event.request_id)
-        case "turn.start":
-            return TurnStart(request_id=event.request_id)
-        case "turn.update":
-            return TurnUpdate(
-                request_id=event.request_id,
-                transcript=event.transcript,
-            )
-        case "turn.eager_end":
-            return TurnEagerEnd(
-                request_id=event.request_id,
-                transcript=event.transcript,
-            )
-        case "turn.resume":
-            return TurnResume(request_id=event.request_id)
-        case "turn.end":
-            return TurnEnd(
-                request_id=event.request_id,
-                transcript=event.transcript,
-            )
-        case _:
-            raise ValueError(f"Unsupported Cartesia STT event type: {event.type}")

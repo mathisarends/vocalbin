@@ -1,4 +1,4 @@
-from typing import Final, Literal, Self
+from typing import Final, Literal, Required, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
@@ -28,14 +28,23 @@ type VadEagerness = Literal["low", "medium", "high"]
 
 
 class SemanticVadConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     type: Literal["semantic_vad"] = "semantic_vad"
     eagerness: VadEagerness = "medium"
 
 
+class TranscriptionOptions(TypedDict, total=False):
+    model: TranscriptionModel
+    language: str | None
+    delay: TranscriptionDelay
+    noise_reduction: NoiseReduction | None
+    turn_detection: SemanticVadConfig | None
+    include_logprobs: bool
+
+
 class TranscriptionConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: TranscriptionModel = "gpt-realtime-whisper"
     language: str | None = None
@@ -64,8 +73,15 @@ class TranscriptionConfig(BaseModel):
         return normalized
 
 
+class TranslationOptions(TypedDict, total=False):
+    target_language: Required[TranslationLanguage]
+    model: TranslationModel
+    noise_reduction: NoiseReduction | None
+    include_source_transcript: bool
+
+
 class TranslationConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: TranslationModel = "gpt-realtime-translate"
     target_language: TranslationLanguage

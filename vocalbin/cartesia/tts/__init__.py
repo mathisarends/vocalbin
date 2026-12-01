@@ -1,32 +1,29 @@
 from ..generated import Voice
-from .client import TextToSpeech, TextToSpeechError
+from .client import TextToSpeech
 from .models import (
     AudioEncoding,
     BitRate,
-    GenerationConfig,
     Mp3OutputFormat,
     OutputFormat,
     RawOutputFormat,
     SampleRate,
     TextToSpeechConfig,
     TextToSpeechModel,
-    TextToSpeechResponse,
+    TextToSpeechOptions,
     WavOutputFormat,
 )
 
 __all__ = [
     "AudioEncoding",
     "BitRate",
-    "GenerationConfig",
     "Mp3OutputFormat",
     "OutputFormat",
     "RawOutputFormat",
     "SampleRate",
     "TextToSpeech",
     "TextToSpeechConfig",
-    "TextToSpeechError",
     "TextToSpeechModel",
-    "TextToSpeechResponse",
+    "TextToSpeechOptions",
     "Voice",
     "WavOutputFormat",
 ]

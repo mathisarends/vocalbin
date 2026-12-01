@@ -3,28 +3,28 @@
 ![vocalbin — typed, async voice APIs](static/banner.png)
 
 `vocalbin` is a small, typed, asynchronous wrapper around OpenAI, Cartesia,
-Deepgram, ElevenLabs, and Piper speech APIs. It validates known model capabilities up front,
-forwards future model IDs as strings, normalizes responses without discarding
-useful data, and stays independent of application-specific settings or domain
-code.
+Deepgram, ElevenLabs, and Piper speech APIs. Every provider is used the same
+way (one client, option handles, audio and transcripts in one shape) while its
+own options stay fully typed. It validates known model capabilities up front,
+forwards future model IDs as strings, keeps the provider's raw response, and
+stays independent of application-specific settings or domain code.
 
 ## Inhaltsverzeichnis
 
 - [Installation](#installation)
-- [Speech to text](#speech-to-text)
-- [Text to speech](#text-to-speech)
-- [Cartesia text to speech](#cartesia-text-to-speech)
-- [Cartesia realtime speech to text](#cartesia-realtime-speech-to-text)
-- [Deepgram speech to text](#deepgram-speech-to-text)
-- [Deepgram text to speech](#deepgram-text-to-speech)
-- [ElevenLabs speech](#elevenlabs-speech)
-- [Piper text to speech](#piper-text-to-speech)
+- [The shape of the API](#the-shape-of-the-api)
+- [OpenAI](#openai)
+- [Cartesia](#cartesia)
+- [Deepgram](#deepgram)
+- [ElevenLabs](#elevenlabs)
+- [Piper](#piper)
 - [Realtime transcription](#realtime-transcription)
 - [Realtime translation](#realtime-translation)
 - [Supported models, voices and formats](#supported-models-voices-and-formats)
 - [Examples](#examples)
 - [Bring your own client](#bring-your-own-client)
 - [Ports](#ports)
+- [First-audio latency](#first-audio-latency)
 - [Development](#development)
 - [Releasing](#releasing)
 
@@ -45,180 +45,193 @@ uv add "vocalbin[deepgram]"  # Deepgram Nova 3, Flux and Aura 2
 uv add "vocalbin[piper]"     # Piper local/offline TTS
 ```
 
-Set `OPENAI_API_KEY` in the environment, or pass an API key directly when creating
-a service. The default path reads the environment through `Credentials`:
+Each provider reads its API key from the process environment
+(`OPENAI_API_KEY`, `CARTESIA_API_KEY`, `DEEPGRAM_API_KEY`,
+`ELEVENLABS_API_KEY`), or takes it as `Client(api_key=...)`. An explicit key
+takes precedence, and an injected SDK client loads no credentials at all.
+`vocalbin` never reads a `.env` file on its own: call `load_dotenv()` in your
+application if you keep keys in one.
+
+## The shape of the API
+
+Every provider follows the same three steps: one **client** owns the
+connection, a **handle** carries options, and a **call** does the work.
 
 ```python
-from vocalbin.openai import Credentials
+from vocalbin import openai
 
-credentials = Credentials()
-api_key = credentials.api_key.get_secret_value()
+
+async def speak() -> bytes:
+    async with openai.Client() as client:  # one connection pool
+        tts = client.tts(voice="marin")  # options, validated once
+        audio = await tts.generate("Hallo aus vocalbin!")
+    return audio.data
 ```
 
-An explicit `api_key` takes precedence over the environment. An injected
-`AsyncOpenAI` client does not load credentials at all.
+Create the client once per application and reuse it; handles are cheap and
+share its connections. `client.tts()` and `client.stt()` exist on every
+provider that offers them.
 
-## Speech to text
+### Options
+
+Options are plain keyword arguments, typed per provider and validated when the
+handle is created. A call accepts the same keywords to override them once, and
+`with_options()` derives a new handle. Handles are immutable.
+
+```python
+tts = client.tts(voice="marin", speed=1.1)
+
+await tts.generate("Hello")  # voice=marin, speed=1.1
+await tts.generate("Hello", speed=0.9)  # one call only
+calm = tts.with_options(instructions="Speak calmly.")  # a second handle
+```
+
+An option that is not passed keeps the handle's value. Passing `None` selects
+the provider's default for that call. `handle.options` is the resolved,
+immutable configuration.
+
+### Results
+
+`generate()` returns an `Audio` with the bytes on `data` and an `AudioFormat`
+(`encoding`, `sample_rate`, `channels`, `container`) on `format`;
+`content_type` gives the matching MIME type. `transcribe()` returns a
+`Transcript` with `text` and the untouched provider payload on `raw`.
+
+### Streams
+
+`stream()` returns a `SpeechStream`: an async iterator of audio chunks that
+already knows its format and releases the request when it is left.
+
+```python
+async with tts.stream("Hello!", response_format=TextToSpeechFormat.PCM) as speech:
+    player.open(speech.format)  # your player; the format is known up front
+    async for chunk in speech:
+        await player.write(chunk)
+```
+
+Leaving the `async with` block ends the request immediately, also when playback
+stops early. `speech.cancel()` does the same from any other task, for example
+when the user interrupts, and `await speech.read()` collects the whole stream
+into one `Audio`. Plain `async for chunk in tts.stream(...)` works too.
+
+Providers that accept text while they speak take an async iterable of text
+chunks in `stream()` and offer a duplex `session()` for full control:
+
+```python
+async with tts.session() as speech:
+    await speech.send("The first sentence is spoken right away. ")
+    await speech.flush()  # synthesize what was sent so far
+    await speech.send("The second one follows.")
+    await speech.finish()  # no more text
+    async for chunk in speech:
+        await player.write(chunk)
+```
+
+Live speech to text mirrors this: `stt.listen(audio)` takes an async iterable
+of audio chunks and returns a stream of turn events shared by all providers
+(`vocalbin.events`).
+
+### Errors
+
+Provider failures are raised as `TextToSpeechError` or `SpeechToTextError`.
+Both derive from `ProviderError`, which carries `provider`, `error_code`,
+`status_code` and `request_id`, and from `VocalbinError`. Invalid arguments are
+reported before a request is sent, as `ValueError` or pydantic's
+`ValidationError`.
+
+```python
+from vocalbin import ProviderError
+
+try:
+    audio = await tts.generate(text)
+except ProviderError as error:
+    log.warning("%s failed: %s (%s)", error.provider, error, error.request_id)
+```
+
+## OpenAI
 
 ```python
 from pathlib import Path
 
-from vocalbin.openai import SpeechToText
+from vocalbin.openai import Client, TextToSpeechFormat, TextToSpeechVoice
 
 
-async def transcribe() -> str:
-    async with SpeechToText() as speech_to_text:
-        response = await speech_to_text.transcribe(Path("speech.wav"), language="de")
-    return response.text
-```
-
-Audio can also be supplied directly as bytes; `filename` only sets the multipart
-upload name:
-
-```python
-response = await speech_to_text.transcribe(
-    audio_bytes,
-    filename="speech.wav",
-    language="de",
-)
-```
-
-Every response carries the transcript on `response.text` and the untouched provider
-payload on `response.raw` (a `dict` for JSON-like formats, a `str` for `text`,
-`srt` and `vtt`). Reusable defaults use the same flat parameters on the service
-constructor, for example `SpeechToText(language="de")`. A complete
-`SpeechToTextConfig` can still be supplied per call with `config=`.
-
-Use `RESET` to restore a provider's built-in default for one option while keeping
-other constructor defaults. Passing `None` continues to inherit the constructor
-value; `config=` replaces the complete configuration.
-
-```python
-from vocalbin import RESET
-
-response = await speech_to_text.transcribe(audio_bytes, language=RESET)
-```
-
-OpenAI transcription streams path inputs in bounded chunks, with file reads on
-a worker thread. Retries rewind the file and upload it again. Keep the source
-file unchanged until the request completes.
-
-## Text to speech
-
-```python
-from vocalbin.openai import (
-    TextToSpeech,
-    TextToSpeechFormat,
-    TextToSpeechVoice,
-)
-
-
-async def generate() -> bytes:
-    async with TextToSpeech() as text_to_speech:
-        response = await text_to_speech.generate(
-            "Hallo aus vocalbin!",
+async def round_trip() -> str:
+    async with Client() as client:
+        tts = client.tts(
             voice=TextToSpeechVoice.MARIN,
             response_format=TextToSpeechFormat.MP3,
             instructions="Sprich ruhig und freundlich.",
         )
-    return response.audio
+        audio = await tts.generate("Hallo aus vocalbin!")
+
+        stt = client.stt(language="de")
+        transcript = await stt.transcribe(audio.data, filename="speech.mp3")
+        from_file = await stt.transcribe(Path("speech.wav"))
+    return transcript.text + from_file.text
 ```
 
-`response.content_type` gives the matching MIME type (e.g. `audio/mpeg`).
+`transcribe()` accepts bytes or a path; `filename` only sets the multipart
+upload name for bytes. `Transcript.raw` is a `dict` for JSON-like formats and a
+`str` for `text`, `srt` and `vtt`. Path inputs are streamed in bounded chunks,
+with file reads on a worker thread. Retries rewind the file and upload it
+again, so keep the source file unchanged until the request completes.
 
-OpenAI `TextToSpeech` also implements `StreamingTextToSpeech`. `stream()` accepts
-the same options as `generate()` and yields audio as it arrives, without buffering
-the complete response. Use `aclosing` when playback may stop early:
+`tts.stream()` yields audio as it arrives without buffering the response.
+Choose `TextToSpeechFormat.PCM` when the consumer accepts raw PCM; the stream
+then reports 16-bit PCM at 24 kHz as its format.
+
+## Cartesia
+
+Install `vocalbin[cartesia]`. The client shares one WebSocket between all
+text-to-speech streams; Cartesia runs them concurrently on it.
 
 ```python
-from contextlib import aclosing
+from collections.abc import AsyncIterator
 
-async with TextToSpeech() as tts:
-    async with aclosing(
-        tts.stream("Hallo!", response_format=TextToSpeechFormat.PCM)
-    ) as audio:
-        async for chunk in audio:
-            await send_to_player(chunk)
+from vocalbin.cartesia import Client, Voice, WavOutputFormat
+
+
+async def speak(text_chunks: AsyncIterator[str]) -> None:
+    async with Client() as client:
+        await client.connect()  # optional: open the socket up front
+        tts = client.tts(voice_id=Voice.SKYLAR_FRIENDLY_GUIDE, language="de")
+
+        wav = await tts.generate("Hallo!", output_format=WavOutputFormat())
+
+        async with tts.stream(text_chunks) as speech:  # text as it arrives
+            async for chunk in speech:
+                await send_to_player(chunk)
 ```
 
-## Cartesia text to speech
-
-Cartesia is an alternative text-to-speech provider, grouped under
-`vocalbin.cartesia`. Install it with `uv add "vocalbin[cartesia]"` and set
-`CARTESIA_API_KEY` in the environment:
-
-```python
-from vocalbin.cartesia import (
-    TextToSpeech,
-    Voice,
-    WavOutputFormat,
-)
-
-
-async def generate(voice_id: str = Voice.SKYLAR_FRIENDLY_GUIDE) -> bytes:
-    async with TextToSpeech(
-        voice_id=voice_id,
-        language="de",
-        output_format=WavOutputFormat(),
-    ) as text_to_speech:
-        response = await text_to_speech.generate("Hallo aus vocalbin mit Cartesia!")
-    return response.audio
-```
-
-`Voice` maps Cartesia's published voice names to their UUIDs. Raw UUID strings
-remain supported. Refresh the checked-in mapping after Cartesia adds or renames
-voices:
+`voice_id` is required. `Voice` maps Cartesia's published voice names to their
+UUIDs; raw UUID strings remain supported. Refresh the checked-in mapping after
+Cartesia adds or renames voices:
 
 ```console
 uv run --extra cartesia python scripts/generate_voices.py
 ```
 
-`TextToSpeech` also implements `StreamingTextToSpeech`. `stream()` returns
-one full request as an audio chunk stream; `stream_incremental()` takes an async
-iterable of text chunks and streams matching audio back over the same WebSocket
-connection, so text can be sent incrementally as it becomes available:
+`stream()` takes a complete text or an async iterable of text chunks, and
+`session()` adds `flush()` for manual control. Both require
+`output_format=RawOutputFormat()` (the default), which is raw 16-bit PCM.
+`connect()` only moves the socket setup ahead of the first request; it does not
+synthesize speech. A stream that is left early cancels its generation on the
+server.
+
+`client.stt()` uses the Ink 2 model with built-in turn detection:
 
 ```python
 from collections.abc import AsyncIterator
 
-from vocalbin.cartesia import TextToSpeech
+from vocalbin import events
+from vocalbin.cartesia import Client
 
 
-async def stream_incremental(voice_id: str, text_chunks: AsyncIterator[str]) -> bytes:
-    audio = bytearray()
-
-    async with TextToSpeech() as text_to_speech:
-        async for chunk in text_to_speech.stream_incremental(
-            text_chunks,
-            voice_id=voice_id,
-            language="de",
-        ):
-            audio.extend(chunk)
-    return bytes(audio)
-```
-
-To move connection setup before the first request, call `await text_to_speech.connect()`
-once during application startup. The same socket is reused by later streams;
-`aclose()` releases it. Connecting does not synthesize speech.
-
-WebSocket streaming requires `output_format=RawOutputFormat()` (the
-default), which returns raw 16-bit PCM audio.
-
-## Cartesia realtime speech to text
-
-`SpeechToText` implements `StreamingSpeechToText` with Cartesia's Ink 2
-model and built-in turn detection. It accepts an async stream of raw, mono audio
-chunks and emits typed turn lifecycle events:
-
-```python
-from collections.abc import AsyncIterator
-
-from vocalbin.cartesia import SpeechToText, events
-
-
-async def transcribe(audio: AsyncIterator[bytes]) -> None:
-    async with SpeechToText(sample_rate=16_000) as speech_to_text:
-        async for event in speech_to_text.stream(audio):
+async def transcribe(client: Client, audio: AsyncIterator[bytes]) -> None:
+    stt = client.stt(sample_rate=16_000)
+    async with stt.listen(audio) as turns:
+        async for event in turns:
             match event:
                 case events.TurnUpdate(transcript=transcript):
                     print(transcript)
@@ -226,204 +239,159 @@ async def transcribe(audio: AsyncIterator[bytes]) -> None:
                     print(f"final: {transcript}")
 ```
 
-The default input is mono `pcm_s16le` at 16 kHz. Other raw PCM encodings,
-sample rates, keyterms, and turn-detection thresholds use flat parameters on
-the constructor or `stream()`. A complete `SpeechToTextConfig` remains available
-as a per-call `config=` override. Audio should arrive at realtime speed in small
-chunks (Cartesia recommends about 100 ms). Ink 2 currently supports English only.
-Cartesia does not expose Ink 2 through its batch STT endpoint, so this adapter
-intentionally has no `transcribe()` method.
+The default input is mono `pcm_s16le` at 16 kHz. Audio should arrive at
+realtime speed in small chunks (Cartesia recommends about 100 ms). Ink 2
+currently supports English only. Cartesia does not expose Ink 2 through its
+batch endpoint, so this handle has no `transcribe()`.
 
-## Deepgram speech to text
+## Deepgram
 
-Deepgram is grouped under `vocalbin.deepgram`. Install it with
-`uv add "vocalbin[deepgram]"` and set `DEEPGRAM_API_KEY` in the environment.
-
-`SpeechToText` transcribes complete recordings with Nova 3 over the REST API and
-accepts raw bytes or a file path. File uploads read bounded 64 KiB chunks off the
-event loop and close the file when the request finishes or is cancelled:
+Install `vocalbin[deepgram]`. The client offers three handles: `tts()` for
+Aura 2, `stt()` for complete recordings with Nova, and `streaming_stt()` for
+live conversations with Flux.
 
 ```python
 from pathlib import Path
 
-from vocalbin.deepgram import SpeechToText
+from vocalbin.deepgram import Client
 
 
 async def transcribe(audio: Path) -> str:
-    async with SpeechToText(smart_format=True) as speech_to_text:
-        response = await speech_to_text.transcribe(audio, keyterms=["vocalbin"])
-    return response.text
+    async with Client() as client:
+        stt = client.stt(smart_format=True)
+        transcript = await stt.transcribe(audio, keyterms=["vocalbin"])
+    return transcript.text
 ```
 
-For raw, headerless audio, supply both `encoding` and `sample_rate` on the
-constructor or `transcribe()`. Omit both for containerized recordings.
-
-`keyterms` are Nova 3 only; passing them with an older model raises before the
-request is sent. The response keeps the provider payload in `raw` alongside the
-normalized `text`, `confidence`, `detected_language`, and `request_id`.
-
-`StreamingSpeechToText` implements the `StreamingSpeechToText` port with
-Deepgram's Flux model and its conversational turn detection. It accepts an async stream of raw,
-mono audio and yields typed turn events:
+File uploads read bounded 64 KiB chunks off the event loop and close the file
+when the request finishes or is cancelled. For raw, headerless audio, supply
+both `encoding` and `sample_rate`; omit both for containerized recordings.
+`keyterms` are Nova 3 only. The returned `Transcript` adds `confidence`,
+`detected_language` and `request_id`.
 
 ```python
 from collections.abc import AsyncIterator
 
-from vocalbin.deepgram import StreamingSpeechToText, events
+from vocalbin import events
+from vocalbin.deepgram import Client
 
 
-async def transcribe(audio: AsyncIterator[bytes]) -> str:
-    async with StreamingSpeechToText(
-        sample_rate=16000,
-        eager_eot_threshold=0.6,
-        eot_threshold=0.8,
-    ) as speech_to_text:
-        async for event in speech_to_text.stream(audio):
+async def first_turn(client: Client, audio: AsyncIterator[bytes]) -> str:
+    stt = client.streaming_stt(
+        sample_rate=16000, eager_eot_threshold=0.6, eot_threshold=0.8
+    )
+    async with stt.listen(audio) as turns:
+        async for event in turns:
             match event:
                 case events.TurnEnd(transcript=transcript):
                     return transcript
     return ""
 ```
 
-Flux emits `Connected`, `TurnStart`, `TurnUpdate`, `TurnEagerEnd`, `TurnResume`,
-and `TurnEnd` events; each turn event carries the running `transcript`, its
-`words` with confidences, and `end_of_turn_confidence`. `eager_eot_threshold`
-must not exceed `eot_threshold` (default `0.7`), which is validated up front. A
-`FatalError` from the socket is raised as `SpeechToTextError` with the provider
-error code.
+Flux emits the shared `Connected`, `TurnStart`, `TurnUpdate`, `TurnEagerEnd`,
+`TurnResume` and `TurnEnd` events. Deepgram's versions
+(`vocalbin.deepgram.events`) extend them with `turn_index`, `words` and
+`end_of_turn_confidence`, so code written against `vocalbin.events` works
+unchanged. `eager_eot_threshold` must not exceed `eot_threshold` (default
+`0.7`).
 
-## Deepgram text to speech
-
-`TextToSpeech` speaks with Aura 2 and implements both the request-response and
-the streaming port:
+### Text to speech
 
 ```python
-from vocalbin.deepgram import AudioContainer, TextToSpeech, TextToSpeechModel
+from vocalbin.deepgram import Client, TextToSpeechModel
 
 
-async def generate() -> bytes:
-    async with TextToSpeech(
-        model=TextToSpeechModel.AURA_2_THALIA_EN,
-        container=AudioContainer.WAV,
-    ) as text_to_speech:
-        response = await text_to_speech.generate("Hallo aus vocalbin mit Deepgram!")
-    return response.audio
+async def speak(client: Client) -> None:
+    tts = client.tts(model=TextToSpeechModel.AURA_2_THALIA_EN)
+    wav = await tts.generate("Hallo aus vocalbin mit Deepgram!")
+
+    await tts.connect()  # keep a socket open for these options
+    async with tts.stream("Hello!") as speech:
+        async for chunk in speech:
+            await send_to_player(chunk)
 ```
 
-`stream()` sends one full request and yields audio chunks;
-`stream_incremental()` takes an async iterable of text chunks and streams
-matching audio back over the same WebSocket connection. WebSocket streaming
-carries no container and supports `linear16`, `mulaw`, and `alaw` only, so
-compressed encodings are rejected before connecting. Deepgram signals problems on
-the socket as warnings, which are raised as `TextToSpeechError`.
+`generate()` returns what the REST API produces, a WAV file by default.
+`stream()` and `session()` use the WebSocket API, which carries headerless
+`linear16`, `mulaw` or `alaw`; compressed encodings are rejected before
+connecting.
 
-Deepgram opens and closes a WebSocket for each stream by default. To prepare a
-persistent TTS connection before the first request, call `await tts.connect()`:
+Deepgram fixes voice and audio format per socket and carries one request at a
+time. Without `connect()`, every stream opens and closes its own socket. After
+`tts.connect()`, streams with exactly that handle's options reuse one socket
+and run one after another; other options still use their own socket. Connect a
+second handle (`tts.with_options(...)`) to keep a second voice warm. An error,
+a cancellation or an early exit discards the socket so the next request starts
+cleanly.
 
-```python
-async with TextToSpeech() as tts:
-    await tts.connect()
-    async for audio in tts.stream("Hello!"):
-        await send_to_player(audio)
-    async for audio in tts.stream("How can I help?"):
-        await send_to_player(audio)
-```
-
-TTS streams on a reused socket are serialized. Changing model, encoding or sample
-rate reconnects automatically. An error, cancellation or early stream close
-invalidates the socket so the next request starts cleanly. `aclose()` releases the
-WebSocket and owned HTTP transport; it never closes an injected SDK client's HTTP
-transport. Streaming STT continues to use a connection per stream.
-
-For incremental text, `flush_on="first_chunk"` forces the first non-empty text
-chunk to synthesize immediately, then flushes the remaining text at the end. Use
-short complete phrases as input chunks to balance first-audio latency and prosody.
-`flush_on="chunk"` flushes every non-empty input chunk; `"end"` preserves the
-existing behavior. Set the policy on the constructor or override it per stream.
-The receiver drains every flush acknowledgement before reusing the connection.
+For text chunks, `flush_on` decides when Deepgram starts synthesizing:
+`"end"` (default) once at the end, `"first_chunk"` additionally right after the
+first chunk, `"chunk"` after every chunk. `session()` ignores `flush_on` and
+synthesizes exactly where you call `flush()`.
 
 ```python
-async with TextToSpeech(flush_on="first_chunk") as tts:
-    await tts.connect()
-    async for audio in tts.stream_incremental(phrase_stream):
-        await send_to_player(audio)
+tts = client.tts(flush_on="first_chunk")
+async with tts.stream(phrase_stream) as speech:
+    async for chunk in speech:
+        await send_to_player(chunk)
 ```
 
 [Deepgram limits flushes to 20 per 60 seconds](https://developers.deepgram.com/docs/tts-ws-flush).
-Vocalbin waits when that budget is exhausted across streams on one service. Feed
-phrases rather than individual LLM tokens, especially with `flush_on="chunk"`.
-Frequent flushes can affect speech naturalness.
+vocalbin waits when that budget is exhausted, across all streams of one
+client. Feed phrases rather than individual LLM tokens, especially with
+`flush_on="chunk"`; frequent flushes can affect speech naturalness.
 
-## ElevenLabs speech
+## ElevenLabs
 
-Set `ELEVENLABS_API_KEY` in your environment or `.env`. The base installation
-includes the adapter. Choose a voice ID available to your ElevenLabs account.
+The base installation includes the adapter. Choose a voice ID available to
+your ElevenLabs account.
 
 ```python
-from vocalbin.elevenlabs import SpeechToText, TextToSpeech, TextToSpeechConfig
+from vocalbin.elevenlabs import Client
 
 
 async def round_trip(voice_id: str) -> str:
-    config = TextToSpeechConfig(voice_id=voice_id)
-    async with TextToSpeech(config=config) as tts:
-        speech = await tts.generate("Hello from vocalbin")
-    async with SpeechToText() as stt:
-        result = await stt.transcribe(speech.audio, filename="speech.mp3")
-    return result.text
+    async with Client() as client:
+        speech = await client.tts(voice_id=voice_id).generate("Hello from vocalbin")
+        transcript = await client.stt().transcribe(speech.data, filename="speech.mp3")
+    return transcript.text
 ```
 
-Use `async for chunk in tts.stream(text)` to consume audio as it arrives.
-Both TTS methods accept a per-call `config`. Audio defaults to MP3 at 44.1 kHz
-and 128 kbps. Scribe v2 accepts encoded audio bytes and returns the transcript
-on `result.text` and the full JSON response on `result.raw`. To supply your own
-`httpx2.AsyncClient`, configure its `xi-api-key` header and pass it as `client=`.
+Audio defaults to MP3 at 44.1 kHz and 128 kbps; `OutputFormat` lists the
+common formats and any other ElevenLabs format string is forwarded as is, like
+future model IDs. `tts.stream(text)` yields audio as it arrives. Scribe v2
+accepts encoded audio as bytes or a path.
 
-Run the [round-trip example](examples/elevenlabs/round_trip.py) with
-`uv run python examples/elevenlabs/round_trip.py`.
-
-## Piper text to speech
+## Piper
 
 [Piper](https://github.com/OHF-Voice/piper1-gpl) is a local, offline
-text-to-speech engine, grouped under `vocalbin.piper`. Install it with
-`uv add "vocalbin[piper]"`, download a voice model, and point
-`PIPER_MODEL_PATH` (and optionally `PIPER_CONFIG_PATH`) at it:
+text-to-speech engine. Install `vocalbin[piper]`, download a voice model, and
+pass its path or set `PIPER_MODEL_PATH` (and optionally `PIPER_CONFIG_PATH`):
 
 ```python
-import asyncio
-
-from vocalbin.piper import TextToSpeech
+from vocalbin.piper import Client
 
 
-async def generate() -> bytes:
-    async with await asyncio.to_thread(TextToSpeech) as text_to_speech:
-        response = await text_to_speech.generate("Hallo aus vocalbin mit Piper!")
-    return response.audio
+async def speak() -> None:
+    async with Client("voices/de_DE-thorsten-medium.onnx") as client:
+        await client.connect()  # load the model now, off the event loop
+        tts = client.tts(length_scale=1.1)
+
+        audio = await tts.generate("Hallo aus vocalbin mit Piper!")
+
+        async with tts.stream("Dieser Text wird gestreamt.") as speech:
+            async for chunk in speech:
+                await send_to_player(chunk)
 ```
 
-`response.audio` is raw 16-bit PCM at the voice model's sample rate
-(`response.sample_rate`). `TextToSpeech` also implements
-`StreamingTextToSpeech`; `stream()` yields the same raw PCM audio in chunks as
-Piper synthesizes it, off the event loop:
+Creating a client never loads the model. `connect()` loads it once in a worker
+thread; without it the first synthesis does. Output is raw 16-bit PCM at the
+voice's sample rate, reported on `audio.format` and `speech.format`.
 
-```python
-async def stream() -> bytes:
-    audio = bytearray()
-    async with await asyncio.to_thread(TextToSpeech) as text_to_speech:
-        async for chunk in text_to_speech.stream("Dieser Text wird gestreamt."):
-            audio.extend(chunk)
-    return bytes(audio)
-```
-
-Streaming keeps at most `max_buffer_chunks` pending audio chunks (default `2`).
-The synthesis thread waits when this buffer is full; closing or cancelling the
-stream wakes the thread and releases queued audio. A chunk already being
-synthesized must finish before teardown completes.
-
-Loading a voice from disk is synchronous. The examples above move construction
-to a worker thread. For a long-lived application, construct the service once at
-startup and reuse it for subsequent requests.
-Pass an existing `PiperVoice` via `voice=` to reuse an already-loaded model
-across requests instead of loading it from `model_path`/credentials each time.
+Streaming synthesizes in a background thread and keeps at most
+`max_buffer_chunks` pending chunks (default `2`). The thread waits when that
+buffer is full; leaving the stream wakes it and releases queued audio. A chunk
+already being synthesized must finish before teardown completes.
 
 ## Realtime transcription
 
@@ -431,16 +399,14 @@ Realtime transcription uses `gpt-realtime-whisper` and streams partial and final
 transcripts. Its public API is grouped under `vocalbin.openai.realtime`:
 
 ```python
-from vocalbin.openai.realtime import TranscriberBuilder, events
+from vocalbin.openai.realtime import SemanticVadConfig, Transcriber, events
 
 
 async def transcribe_live() -> None:
-    transcriber = (
-        TranscriberBuilder()
-        .model("gpt-4o-transcribe")
-        .language("de")
-        .semantic_vad(eagerness="medium")
-        .build()
+    transcriber = Transcriber(
+        model="gpt-4o-transcribe",
+        language="de",
+        turn_detection=SemanticVadConfig(eagerness="medium"),
     )
     async with transcriber:
         async for event in transcriber.stream():
@@ -451,10 +417,10 @@ async def transcribe_live() -> None:
                     print(f"\n{transcript}")
 ```
 
-`TranscriberBuilder` and `TranslatorBuilder` are
-standalone objects. Their `build()` methods return the corresponding realtime
-service. To use an existing config, pass it directly to `Transcriber(config)`
-or `Translator(config)`.
+Session options are keyword arguments, validated at construction and available
+as `transcriber.options`. A realtime session is single-use: it owns its
+microphone or audio source and its WebSocket, so it is created directly instead
+of through a shared client.
 
 The default `MicrophoneInput` sends raw 24 kHz mono PCM16 chunks. Pass an
 `ports.AudioInput` implementation or wrap an async byte source with `AudioStreamInput`
@@ -473,7 +439,7 @@ audio sources should provide 24 kHz mono PCM16. `overflow_count` counts reads
 with driver-reported sample loss over the lifetime of the microphone input.
 
 With semantic VAD enabled, OpenAI automatically detects completed turns and
-commits their transcription buffers. Leave `turn_detection` as `None` and call
+commits their transcription buffers. Leave `turn_detection` unset and call
 `flush()` to commit a buffer manually. `gpt-realtime-whisper` does not support
 turn detection; use `gpt-4o-transcribe` for Semantic VAD.
 
@@ -485,11 +451,11 @@ deltas. Optional source-language transcripts use `gpt-realtime-whisper` on the
 same session:
 
 ```python
-from vocalbin.openai.realtime import TranslationLanguage, TranslatorBuilder, events
+from vocalbin.openai.realtime import Translator, events
 
 
 async def translate_live() -> None:
-    translator = TranslatorBuilder().target_language("en").build()
+    translator = Translator(target_language="en")
     translated_audio = bytearray()
 
     async with translator:
@@ -534,8 +500,8 @@ only the legacy voices and do not support `instructions`.
 
 **Cartesia text to speech** — `sonic-3.5`, `sonic-3`, dated model snapshots, and
 `sonic-latest`; output containers `raw` (16-bit PCM, WAV, µ-law or A-law
-encoding), `wav`, and `mp3`. WebSocket streaming via `stream()` or
-`stream_incremental()` requires the `raw` container.
+encoding), `wav`, and `mp3`. WebSocket streaming via `stream()` or `session()`
+requires the `raw` container.
 
 **Cartesia speech to text** — `ink-2` over realtime WebSockets with native turn
 detection. Input encodings are `pcm_s16le`, `pcm_s32le`, `pcm_f16le`,
@@ -551,6 +517,10 @@ English and Spanish voices alongside it); encodings `linear16`, `mulaw`, `alaw`,
 `mp3`, `opus`, `flac`, and `aac`, optionally wrapped in a `wav` or `ogg`
 container. `bit_rate` applies to the compressed encodings only.
 
+**ElevenLabs** — any text-to-speech model and output format of the account
+(default `eleven_multilingual_v2`, `mp3_44100_128`) and Scribe (`scribe_v2`)
+for transcription.
+
 **Piper text to speech** — any locally installed Piper voice model (`.onnx` +
 `.onnx.json`); output is always raw 16-bit PCM at the voice's native sample
 rate. `speaker_id` selects a speaker for multi-speaker models; `length_scale`,
@@ -561,13 +531,17 @@ rate. `speaker_id` selects a speaker for multi-speaker models; `length_scale`,
 targets are English, Spanish, Portuguese, French, Japanese, Russian, Chinese,
 German, Korean, Hindi, Indonesian, Vietnamese, and Italian.
 
+Known model, voice and format names are available as enums; unknown model IDs
+are forwarded as strings, so a newly released model works without an update.
+
 ## Examples
 
 The [`examples/`](examples/) directory holds runnable, integration-testable scripts
 that exercise every model/voice/format combination and double as documentation.
-Scripts are grouped by provider. OpenAI's realtime transcription and translation
-examples and their shared terminal renderer live under `examples/openai/realtime/`.
-With a valid `OPENAI_API_KEY` set:
+Scripts are grouped by provider and load a local `.env` themselves. OpenAI's
+realtime transcription and translation examples and their shared terminal
+renderer live under `examples/openai/realtime/`. With a valid `OPENAI_API_KEY`
+set:
 
 ```bash
 uv run python examples/openai/text_to_speech.py   # every TTS model, voice and format
@@ -578,7 +552,7 @@ uv run --extra audio python -m examples.openai.realtime.semantic_vad
 uv run --extra audio python -m examples.openai.realtime.translation
 ```
 
-Cartesia's request-response and WebSocket streaming calls are demonstrated in one
+Cartesia's request-response, streaming and session calls are demonstrated in one
 TTS script. The STT script generates English test audio with Sonic 3.5 and streams
 it into Ink 2. Set `CARTESIA_API_KEY` and `CARTESIA_VOICE_ID`, then run:
 
@@ -602,6 +576,12 @@ uv run --extra deepgram python examples/deepgram/speech_to_text.py
 uv run --extra deepgram python examples/deepgram/round_trip.py
 ```
 
+ElevenLabs has a round trip that needs `ELEVENLABS_API_KEY`:
+
+```bash
+uv run python examples/elevenlabs/round_trip.py
+```
+
 Piper's request-response and streaming calls are demonstrated the same way.
 Set `PIPER_MODEL_PATH` (and optionally `PIPER_CONFIG_PATH`) to a downloaded
 voice model, then run:
@@ -616,45 +596,68 @@ external audio file.
 
 ## Bring your own client
 
-Both concrete services accept an existing `AsyncOpenAI` instance via `client=`,
-which lets you share one configured client (custom `base_url`, timeouts, retries)
-across both services. Injected clients remain owned by the caller and are not
-closed by `vocalbin`. When configuring `http_client=` on `AsyncOpenAI`, use an
-`httpx2.AsyncClient`.
+Every client accepts the provider's own SDK object, which lets you share one
+configured instance (custom `base_url`, timeouts, retries, proxies). An injected
+object stays owned by the caller: `vocalbin` neither loads credentials for it
+nor closes it.
 
 ```python
 from openai import AsyncOpenAI
 
-from vocalbin.openai import SpeechToText, TextToSpeech
+from vocalbin import openai
 
-client = AsyncOpenAI()
-tts = TextToSpeech(client=client)
-stt = SpeechToText(client=client)
-# ... use both, then close it yourself:
-await client.close()
+sdk = AsyncOpenAI(max_retries=5)
+client = openai.Client(sdk_client=sdk)
+# ... use client.tts() and client.stt(), then close it yourself:
+await sdk.close()
 ```
+
+| Provider | Argument | Object |
+| --- | --- | --- |
+| OpenAI | `sdk_client=` | `openai.AsyncOpenAI` |
+| Cartesia | `sdk_client=` | `cartesia.AsyncCartesia` |
+| Deepgram | `sdk_client=` | `deepgram.AsyncDeepgramClient` |
+| ElevenLabs | `http_client=` | `httpx2.AsyncClient` with an `xi-api-key` header |
+| Piper | `voice=` | an already loaded `piper.PiperVoice` |
+
+The wrapped object is also reachable from the client (`client.sdk`, or
+`client.http` for ElevenLabs) for calls `vocalbin` does not cover. When
+configuring `http_client=` on `AsyncOpenAI`, use an `httpx2.AsyncClient`.
 
 ## Ports
 
-The provider-independent `SpeechToText` and `TextToSpeech` ports are abstract base
-classes (`vocalbin/ports.py`); the realtime ports `ports.AudioInput`, `ports.Provider`,
-`ports.Transcription` and `ports.Translation` live in `vocalbin/openai/realtime/ports.py`.
-They mark the boundary of the library, so callers can depend on the interface
-rather than the OpenAI implementation.
+The handles implement small abstract base classes from `vocalbin/ports.py`, so
+application code can depend on a capability instead of a provider:
 
-`IncrementalTextToSpeech` extends the streaming TTS port with
-`stream_incremental()` for async text sources. Cartesia and Deepgram implement it.
-`AsyncClosable` provides `aclose()` and the async context manager for all speech
-clients; injected clients remain owned by the caller. These capabilities can be
-imported directly from `vocalbin`.
+| Port | Method | Implemented by |
+| --- | --- | --- |
+| `TextToSpeech` | `generate(text)`, `stream(text)` | every TTS handle |
+| `IncrementalTextToSpeech` | `stream(text chunks)`, `session()` | Cartesia, Deepgram |
+| `SpeechToText` | `transcribe(audio)` | OpenAI, Deepgram, ElevenLabs |
+| `StreamingSpeechToText` | `listen(audio chunks)` | Cartesia, Deepgram Flux |
+| `Connectable` | `connect()` | Cartesia, Deepgram TTS, Piper |
+| `AsyncClosable` | `aclose()`, `async with` | every client |
+
+```python
+from vocalbin import TextToSpeech
+
+
+async def announce(tts: TextToSpeech, text: str) -> bytes:
+    return (await tts.generate(text)).data
+```
+
+Provider-specific options stay on the handle, which is created where the
+provider is chosen; the port carries only what all providers share. The realtime
+ports `ports.AudioInput`, `ports.Provider`, `ports.Transcription` and
+`ports.Translation` live in `vocalbin/openai/realtime/ports.py`.
 
 ## First-audio latency
 
-Use a reusable service, `connect()` for Cartesia/Deepgram, and stream chunks
-directly to the consumer. Deepgram supports `flush_on="first_chunk"` for early
-phrase output. [The latency guide](docs/latency.md) explains the tradeoffs and
-includes a reproducible benchmark with cold/warm runs, median, p95 and simulated
-streaming-text input.
+Reuse one client, call `connect()` where the provider supports it, and forward
+stream chunks directly to the consumer. Deepgram supports
+`flush_on="first_chunk"` for early phrase output. [The latency guide](docs/latency.md)
+explains the tradeoffs and includes a reproducible benchmark with cold/warm
+runs, median, p95 and simulated streaming-text input.
 
 [Initial live measurements](docs/benchmarks/2026-10-29-ttfa.md) include 120 samples
 and show why connection reuse and flush policies should be measured separately.

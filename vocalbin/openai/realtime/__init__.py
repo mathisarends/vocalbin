@@ -1,6 +1,5 @@
 from . import events, ports
 from .audio import AudioStreamInput, MicrophoneInput
-from .builders import TranscriberBuilder, TranslatorBuilder
 from .clients import Provider, Transcriber, Translator
 from .models import (
     NoiseReduction,
@@ -9,9 +8,11 @@ from .models import (
     TranscriptionConfig,
     TranscriptionDelay,
     TranscriptionModel,
+    TranscriptionOptions,
     TranslationConfig,
     TranslationLanguage,
     TranslationModel,
+    TranslationOptions,
     VadEagerness,
 )
 
@@ -23,15 +24,15 @@ __all__ = [
     "SemanticVadConfig",
     "SessionType",
     "Transcriber",
-    "TranscriberBuilder",
     "TranscriptionConfig",
     "TranscriptionDelay",
     "TranscriptionModel",
+    "TranscriptionOptions",
     "TranslationConfig",
     "TranslationLanguage",
     "TranslationModel",
+    "TranslationOptions",
     "Translator",
-    "TranslatorBuilder",
     "VadEagerness",
     "events",
     "ports",

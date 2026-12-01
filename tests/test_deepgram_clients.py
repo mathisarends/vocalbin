@@ -5,17 +5,29 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
+from vocalbin import (
+    Audio,
+    AudioFormat,
+    Connectable,
+    Container,
+    Encoding,
+    IncrementalTextToSpeech,
+    ProviderError,
+    SpeechToTextError,
+    TextToSpeechError,
+    ports,
+)
 from vocalbin.deepgram import (
     AudioContainer,
     AudioEncoding,
+    Client,
     TextToSpeech,
-    TextToSpeechConfig,
-    TextToSpeechError,
     TextToSpeechModel,
 )
-from vocalbin.deepgram import shared as deepgram_shared
+from vocalbin.deepgram import _errors as deepgram_errors
+from vocalbin.deepgram import client as deepgram_client
 from vocalbin.deepgram.tts import client as deepgram_tts_client
 
 
@@ -86,10 +98,35 @@ class FakeSpeakV1:
             yield chunk
 
 
-class FakeClient:
+class FlushingConnection(FakeConnection):
+    def __init__(self) -> None:
+        super().__init__([])
+        self.responses: asyncio.Queue[Any] = asyncio.Queue()
+        self.text = ""
+
+    async def send_text(self, message: Any) -> None:
+        self.text += message["text"]
+
+    async def send_control(self, message: Any) -> None:
+        self.controls.append(message)
+        self.responses.put_nowait(self.text.encode())
+        self.responses.put_nowait(ControlMessage(type="Flushed"))
+        self.text = ""
+        await asyncio.sleep(0)
+
+    async def __aiter__(self) -> AsyncIterator[Any]:
+        while True:
+            yield await self.responses.get()
+
+
+class FakeSdk:
     def __init__(self, connection: FakeConnection | None = None) -> None:
         self.v1 = FakeSpeakV1(connection or FakeConnection([]), [])
         self.speak = SimpleNamespace(v1=self.v1)
+
+
+def make_tts(sdk: FakeSdk, **options: Any) -> TextToSpeech:
+    return Client(sdk_client=cast(Any, sdk)).tts(**options)
 
 
 async def text_stream(*chunks: str) -> AsyncIterator[str]:
@@ -114,18 +151,16 @@ def socket_messages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_deepgram_tts_generates_audio_with_defaults() -> None:
-    client = FakeClient()
-    service = TextToSpeech(client=cast(Any, client))
+    sdk = FakeSdk()
+    tts = make_tts(sdk)
 
-    response = await service.generate("Hallo aus vocalbin!")
+    audio = await tts.generate("Hallo aus vocalbin!")
 
-    assert response.audio == b"audio"
-    assert response.model == TextToSpeechModel.AURA_2_THALIA_EN
-    assert response.encoding == AudioEncoding.LINEAR16
-    assert response.container == AudioContainer.WAV
-    assert response.sample_rate == 24000
-    assert response.content_type == "audio/wav"
-    assert client.v1.generate_calls == [
+    assert audio == Audio(
+        b"audio", AudioFormat(Encoding.PCM_S16LE, 24000, container=Container.WAV)
+    )
+    assert audio.content_type == "audio/wav"
+    assert sdk.v1.generate_calls == [
         {
             "text": "Hallo aus vocalbin!",
             "model": "aura-2-thalia-en",
@@ -135,19 +170,20 @@ async def test_deepgram_tts_generates_audio_with_defaults() -> None:
     ]
 
 
-async def test_deepgram_tts_generate_accepts_flat_parameters() -> None:
-    client = FakeClient()
-    service = TextToSpeech(client=cast(Any, client))
+async def test_deepgram_tts_generate_accepts_call_overrides() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(sdk)
 
-    response = await service.generate(
+    audio = await tts.generate(
         "Hallo",
         model="aura-2-hera-en",
         encoding=AudioEncoding.MP3,
         bit_rate=48000,
     )
 
-    assert response.content_type == "audio/mpeg"
-    assert client.v1.generate_calls[0] == {
+    assert audio.format == AudioFormat(Encoding.MP3, 22050)
+    assert audio.content_type == "audio/mpeg"
+    assert sdk.v1.generate_calls[0] == {
         "text": "Hallo",
         "model": "aura-2-hera-en",
         "encoding": "mp3",
@@ -155,106 +191,129 @@ async def test_deepgram_tts_generate_accepts_flat_parameters() -> None:
     }
 
 
-async def test_deepgram_tts_generate_uses_constructor_defaults() -> None:
-    client = FakeClient()
-    service = TextToSpeech(
-        client=cast(Any, client),
-        container=AudioContainer.WAV,
-        sample_rate=16000,
+async def test_deepgram_tts_generate_uses_handle_options() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(
+        sdk, container=AudioContainer.WAV, sample_rate=16000, flush_on="chunk"
     )
 
-    response = await service.generate("Hallo")
+    audio = await tts.generate("Hallo")
 
-    assert response.content_type == "audio/wav"
-    assert client.v1.generate_calls[0]["container"] == "wav"
-    assert client.v1.generate_calls[0]["sample_rate"] == 16000
-
-
-async def test_deepgram_tts_generate_uses_call_config() -> None:
-    client = FakeClient()
-    service = TextToSpeech(client=cast(Any, client))
-
-    await service.generate(
-        "Hallo", config=TextToSpeechConfig(model="aura-2-luna-en", sample_rate=None)
+    assert audio.format == AudioFormat(
+        Encoding.PCM_S16LE, 16000, container=Container.WAV
     )
-
-    assert client.v1.generate_calls[0] == {
+    assert sdk.v1.generate_calls[0] == {
         "text": "Hallo",
-        "model": "aura-2-luna-en",
+        "model": "aura-2-thalia-en",
         "encoding": "linear16",
-        "sample_rate": 24000,
+        "container": "wav",
+        "sample_rate": 16000,
     }
 
 
-async def test_deepgram_tts_generate_rejects_config_with_flat_parameters() -> None:
-    service = TextToSpeech(client=cast(Any, FakeClient()))
+async def test_deepgram_tts_with_options_derives_an_independent_handle() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(sdk, model="aura-2-hera-en")
 
-    with pytest.raises(ValueError, match="either 'config' or flat parameters"):
-        await service.generate(
-            "Hallo", encoding=AudioEncoding.MP3, config=TextToSpeechConfig()
-        )
+    telephony = tts.with_options(encoding=AudioEncoding.MULAW)
+    await telephony.generate("Hallo")
+
+    assert sdk.v1.generate_calls[0]["model"] == "aura-2-hera-en"
+    assert sdk.v1.generate_calls[0]["sample_rate"] == 8000
+    assert telephony.options.encoding == AudioEncoding.MULAW
+    assert tts.options.encoding == AudioEncoding.LINEAR16
+    assert tts.options.model == TextToSpeechModel.AURA_2_HERA_EN
+
+
+def test_deepgram_tts_rejects_unknown_options() -> None:
+    with pytest.raises(ValidationError, match="voice"):
+        make_tts(FakeSdk(), voice="thalia")
+
+
+def test_deepgram_handles_implement_the_shared_ports() -> None:
+    client = Client(sdk_client=cast(Any, FakeSdk()))
+
+    assert isinstance(client.tts(), IncrementalTextToSpeech)
+    assert isinstance(client.tts(), Connectable)
+    assert isinstance(client.stt(), ports.SpeechToText)
+    assert isinstance(client.streaming_stt(), ports.StreamingSpeechToText)
+    assert client.sdk is not None
 
 
 async def test_deepgram_tts_generate_rejects_blank_text() -> None:
-    service = TextToSpeech(client=cast(Any, FakeClient()))
+    tts = make_tts(FakeSdk())
 
     with pytest.raises(ValueError, match="text must not be blank"):
-        await service.generate("   ")
+        await tts.generate("   ")
 
 
 async def test_deepgram_tts_generate_rejects_long_text() -> None:
-    service = TextToSpeech(client=cast(Any, FakeClient()))
+    tts = make_tts(FakeSdk())
 
     with pytest.raises(ValueError, match="must not exceed 2000 characters"):
-        await service.generate("a" * 2001)
+        await tts.generate("a" * 2001)
 
 
 async def test_deepgram_tts_streams_audio_chunks() -> None:
     connection = FakeConnection(
         [MetadataMessage(), b"au", b"dio", ControlMessage(type="Flushed")]
     )
-    client = FakeClient(connection)
-    service = TextToSpeech(client=cast(Any, client))
+    sdk = FakeSdk(connection)
+    tts = make_tts(sdk)
 
-    chunks = await collect(service.stream("Hallo aus vocalbin!"))
+    async with tts.stream("Hallo aus vocalbin!") as speech:
+        chunks = await collect(speech)
 
     assert chunks == [b"au", b"dio"]
+    assert speech.format == AudioFormat(Encoding.PCM_S16LE, 24000)
     assert connection.texts == [{"type": "Speak", "text": "Hallo aus vocalbin!"}]
     assert connection.controls == [{"type": "Flush"}]
     assert connection.closed
-    assert client.v1.calls == [
+    assert sdk.v1.calls == [
         {"model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": "24000"}
     ]
 
 
-async def test_deepgram_tts_streams_incremental_text() -> None:
+async def test_deepgram_tts_streams_text_chunks() -> None:
     connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
-    client = FakeClient(connection)
-    service = TextToSpeech(client=cast(Any, client))
+    sdk = FakeSdk(connection)
+    tts = make_tts(sdk)
 
-    chunks = await collect(
-        service.stream_incremental(
-            text_stream("Dieser Text ", "", "wird gestreamt."),
-            model="aura-2-orion-en",
-            sample_rate=16000,
-        )
+    speech = tts.stream(
+        text_stream("Dieser Text ", "", "wird gestreamt."),
+        model="aura-2-orion-en",
+        sample_rate=16000,
     )
 
-    assert chunks == [b"audio"]
+    assert await speech.read() == Audio(
+        b"audio", AudioFormat(Encoding.PCM_S16LE, 16000)
+    )
     assert connection.texts == [
         {"type": "Speak", "text": "Dieser Text "},
         {"type": "Speak", "text": "wird gestreamt."},
     ]
-    assert client.v1.calls[0]["model"] == "aura-2-orion-en"
-    assert client.v1.calls[0]["sample_rate"] == "16000"
+    assert sdk.v1.calls[0]["model"] == "aura-2-orion-en"
+    assert sdk.v1.calls[0]["sample_rate"] == "16000"
+
+
+async def test_deepgram_tts_stream_validates_text_before_connecting() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(sdk)
+
+    with pytest.raises(ValueError, match="text must not be blank"):
+        tts.stream(" ")
+    with pytest.raises(ValueError, match="must not exceed 2000 characters"):
+        tts.stream("a" * 2001)
+
+    assert not sdk.v1.calls
 
 
 async def test_deepgram_tts_stream_stops_when_the_socket_closes() -> None:
     connection = FakeConnection([b"audio"])
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
+    tts = make_tts(FakeSdk(connection))
 
-    await service.connect()
-    stream = service.stream("Hallo")
+    await tts.connect()
+    stream = tts.stream("Hallo")
     assert await anext(stream) == b"audio"
     with pytest.raises(TextToSpeechError, match="before synthesis was confirmed"):
         await anext(stream)
@@ -265,54 +324,58 @@ async def test_deepgram_tts_stream_raises_typed_provider_error() -> None:
     connection = FakeConnection(
         [WarningMessage(warn_msg="Text is too long", warn_code="TEXT_TOO_LONG")]
     )
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
+    tts = make_tts(FakeSdk(connection))
 
     with pytest.raises(TextToSpeechError, match="Text is too long") as error:
-        await collect(service.stream("Hallo"))
+        await collect(tts.stream("Hallo"))
 
+    assert isinstance(error.value, ProviderError)
+    assert error.value.provider == "deepgram"
     assert error.value.error_code == "TEXT_TOO_LONG"
     assert connection.closed
 
 
-async def test_deepgram_tts_stream_rejects_compressed_encodings() -> None:
-    service = TextToSpeech(client=cast(Any, FakeClient()), encoding=AudioEncoding.MP3)
+async def test_deepgram_tts_streaming_rejects_compressed_encodings() -> None:
+    tts = make_tts(FakeSdk(), encoding=AudioEncoding.MP3)
 
     with pytest.raises(ValueError, match="linear16, mulaw, or alaw"):
-        await collect(service.stream("Hallo"))
+        tts.stream("Hallo")
+    with pytest.raises(ValueError, match="linear16, mulaw, or alaw"):
+        tts.session()
+    with pytest.raises(ValueError, match="linear16, mulaw, or alaw"):
+        await tts.connect()
 
 
-async def test_deepgram_tts_stream_rejects_containers() -> None:
-    service = TextToSpeech(client=cast(Any, FakeClient()), container=AudioContainer.WAV)
+async def test_deepgram_tts_streaming_rejects_containers() -> None:
+    tts = make_tts(FakeSdk(), container=AudioContainer.WAV)
 
     with pytest.raises(ValueError, match="requires no container"):
-        await collect(service.stream("Hallo"))
+        tts.stream("Hallo")
 
 
 async def test_deepgram_tts_stream_accepts_the_none_container() -> None:
     connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
-    service = TextToSpeech(
-        client=cast(Any, FakeClient(connection)), container=AudioContainer.NONE
-    )
+    tts = make_tts(FakeSdk(connection), container=AudioContainer.NONE)
 
-    assert await collect(service.stream("Hallo")) == [b"audio"]
+    assert await collect(tts.stream("Hallo")) == [b"audio"]
 
 
-async def test_deepgram_tts_stream_rejects_empty_text() -> None:
+async def test_deepgram_tts_stream_rejects_empty_text_chunks() -> None:
     connection = FakeConnection([])
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
+    tts = make_tts(FakeSdk(connection))
 
     with pytest.raises(ValueError, match="at least one non-empty chunk"):
-        await collect(service.stream_incremental(text_stream("")))
+        await collect(tts.stream(text_stream("")))
 
     assert connection.controls == []
 
 
 async def test_deepgram_tts_stream_propagates_sender_errors() -> None:
     connection = FakeConnection([], send_error=RuntimeError("socket failed"))
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
+    tts = make_tts(FakeSdk(connection))
 
     with pytest.raises(RuntimeError, match="socket failed"):
-        await collect(service.stream("Hallo"))
+        await collect(tts.stream("Hallo"))
 
     assert connection.closed
 
@@ -324,9 +387,9 @@ async def test_deepgram_tts_stream_waits_for_audio_after_sending_text() -> None:
             yield ControlMessage(type="Flushed")
 
     connection = SlowConnection([])
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
+    tts = make_tts(FakeSdk(connection))
 
-    assert await collect(service.stream("Hallo")) == []
+    assert await collect(tts.stream("Hallo")) == []
 
 
 async def test_deepgram_tts_stream_receives_while_text_is_still_sending() -> None:
@@ -337,8 +400,8 @@ async def test_deepgram_tts_stream_receives_while_text_is_still_sending() -> Non
         await release.wait()
 
     connection = FlushingConnection()
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
-    stream = service.stream_incremental(slow_text(), flush_on="first_chunk")
+    tts = make_tts(FakeSdk(connection))
+    stream = tts.stream(slow_text(), flush_on="first_chunk")
     async with asyncio.timeout(2):
         assert await anext(stream) == b"Hallo"
         release.set()
@@ -347,28 +410,27 @@ async def test_deepgram_tts_stream_receives_while_text_is_still_sending() -> Non
 
 async def test_deepgram_tts_consumer_can_stop_early() -> None:
     connection = FakeConnection([b"au", b"dio", ControlMessage(type="Flushed")])
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
-    stream = service.stream("Hallo")
+    tts = make_tts(FakeSdk(connection))
 
-    assert await anext(stream) == b"au"
-    await stream.aclose()
+    async with tts.stream("Hallo") as speech:
+        assert await anext(speech) == b"au"
 
     assert connection.closed
 
 
 async def test_deepgram_tts_connects_once_per_stream() -> None:
     connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
-    client = FakeClient(connection)
-    service = TextToSpeech(client=cast(Any, client))
+    sdk = FakeSdk(connection)
+    tts = make_tts(sdk)
 
-    await collect(service.stream("Hallo"))
-    await collect(service.stream("Hallo", sample_rate=16000))
+    await collect(tts.stream("Hallo"))
+    await collect(tts.stream("Hallo", sample_rate=16000))
 
-    assert [call["sample_rate"] for call in client.v1.calls] == ["24000", "16000"]
+    assert [call["sample_rate"] for call in sdk.v1.calls] == ["24000", "16000"]
     assert connection.closed
 
 
-async def test_deepgram_tts_context_manager_closes_the_owned_transport(
+async def test_deepgram_client_closes_the_owned_transport(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     http_client = SimpleNamespace(closed=False)
@@ -379,32 +441,50 @@ async def test_deepgram_tts_context_manager_closes_the_owned_transport(
     http_client.aclose = aclose
     monkeypatch.setenv("DEEPGRAM_API_KEY", "environment-key")
 
-    def create_client(api_key: str) -> Any:
+    def create_sdk_client(api_key: str) -> Any:
         assert api_key == "environment-key"
-        return FakeClient(), http_client
+        return FakeSdk(), http_client
 
-    monkeypatch.setattr(deepgram_shared, "_create_client", create_client)
+    monkeypatch.setattr(deepgram_client, "_create_sdk_client", create_sdk_client)
 
-    async with TextToSpeech() as service:
-        await service.generate("Hallo")
+    async with Client() as client:
+        await client.tts().generate("Hallo")
 
     assert http_client.closed
 
 
-async def test_deepgram_injected_client_keeps_its_transport() -> None:
-    service = TextToSpeech(client=cast(Any, FakeClient()))
+async def test_deepgram_client_uses_an_explicit_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keys: list[str] = []
 
-    await service.aclose()
+    def create_sdk_client(api_key: str) -> Any:
+        keys.append(api_key)
+        return FakeSdk(), None
 
-    assert service._http_client is None
+    monkeypatch.setattr(deepgram_client, "_create_sdk_client", create_sdk_client)
+
+    Client(api_key="explicit-key")
+
+    assert keys == ["explicit-key"]
 
 
-def test_deepgram_api_key_and_client_are_mutually_exclusive() -> None:
-    with pytest.raises(ValueError, match="either 'api_key' or 'client'"):
-        TextToSpeech(api_key="key", client=cast(Any, FakeClient()))
+async def test_deepgram_injected_sdk_client_keeps_its_transport() -> None:
+    sdk = FakeSdk()
+    client = Client(sdk_client=cast(Any, sdk))
+
+    await client.aclose()
+
+    assert client.sdk is sdk
+    assert client._http_client is None
 
 
-def test_deepgram_create_client_uses_official_sdk(
+def test_deepgram_api_key_and_sdk_client_are_mutually_exclusive() -> None:
+    with pytest.raises(ValueError, match="either 'api_key' or 'sdk_client'"):
+        Client(api_key="key", sdk_client=cast(Any, FakeSdk()))
+
+
+def test_deepgram_create_sdk_client_uses_official_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original_import = builtins.__import__
@@ -425,13 +505,13 @@ def test_deepgram_create_client_uses_official_sdk(
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
 
-    client, transport = deepgram_shared._create_client("key")
+    client, transport = deepgram_client._create_sdk_client("key")
 
-    assert client.api_key == "key"
+    assert cast(Any, client).api_key == "key"
     assert transport is http_client
 
 
-def test_deepgram_create_client_explains_the_missing_dependency(
+def test_deepgram_create_sdk_client_explains_the_missing_dependency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original_import = builtins.__import__
@@ -444,7 +524,7 @@ def test_deepgram_create_client_explains_the_missing_dependency(
     monkeypatch.setattr(builtins, "__import__", blocked_import)
 
     with pytest.raises(ImportError, match=r"vocalbin\[deepgram\]"):
-        deepgram_shared._create_client("key")
+        deepgram_client._create_sdk_client("key")
 
 
 def test_deepgram_tts_socket_messages_use_the_official_sdk(
@@ -467,25 +547,25 @@ def test_deepgram_tts_socket_messages_use_the_official_sdk(
     assert deepgram_tts_client._flush_message() == "Flush"
 
 
-async def test_deepgram_tts_flat_parameters_use_the_codec_sample_rate() -> None:
-    client = FakeClient()
-    service = TextToSpeech(client=cast(Any, client))
+async def test_deepgram_tts_overrides_use_the_codec_sample_rate() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(sdk)
 
-    await service.generate("Hallo", encoding=AudioEncoding.FLAC)
+    await tts.generate("Hallo", encoding=AudioEncoding.FLAC)
 
-    assert client.v1.generate_calls[0]["sample_rate"] == 48000
-    assert client.v1.generate_calls[0]["model"] == "aura-2-thalia-en"
+    assert sdk.v1.generate_calls[0]["sample_rate"] == 48000
+    assert sdk.v1.generate_calls[0]["model"] == "aura-2-thalia-en"
 
 
-async def test_deepgram_tts_overrides_preserve_constructor_defaults() -> None:
-    client = FakeClient()
-    service = TextToSpeech(
-        client=cast(Any, client), model="aura-2-hera-en", sample_rate=16000
-    )
-    response = await service.generate("Hallo", container=AudioContainer.WAV)
-    assert response.model == "aura-2-hera-en"
-    assert response.sample_rate == 16000
-    assert client.v1.generate_calls[0]["sample_rate"] == 16000
+async def test_deepgram_tts_overrides_preserve_handle_options() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(sdk, model="aura-2-hera-en", sample_rate=16000)
+
+    audio = await tts.generate("Hallo", container=AudioContainer.WAV)
+
+    assert audio.format.sample_rate == 16000
+    assert sdk.v1.generate_calls[0]["model"] == "aura-2-hera-en"
+    assert sdk.v1.generate_calls[0]["sample_rate"] == 16000
 
 
 @pytest.mark.parametrize(
@@ -502,15 +582,11 @@ async def test_deepgram_tts_overrides_preserve_constructor_defaults() -> None:
 async def test_deepgram_tts_sends_codec_specific_sample_rates(
     encoding: str, rate: int | None
 ) -> None:
-    client = FakeClient()
-    service = TextToSpeech(client=cast(Any, client))
-    await service.generate("Hello", encoding=AudioEncoding(encoding))
-    assert client.v1.generate_calls[0].get("sample_rate") == rate
-    configured = TextToSpeech(
-        client=cast(Any, client), encoding=AudioEncoding(encoding)
-    )
-    await configured.generate("Hello")
-    assert client.v1.generate_calls[1].get("sample_rate") == rate
+    sdk = FakeSdk()
+    await make_tts(sdk).generate("Hello", encoding=AudioEncoding(encoding))
+    assert sdk.v1.generate_calls[0].get("sample_rate") == rate
+    await make_tts(sdk, encoding=AudioEncoding(encoding)).generate("Hello")
+    assert sdk.v1.generate_calls[1].get("sample_rate") == rate
 
 
 @pytest.mark.parametrize(
@@ -525,99 +601,113 @@ async def test_deepgram_tts_sends_codec_specific_sample_rates(
         ("flac", None, "audio/flac", 48000),
     ],
 )
-async def test_deepgram_rest_metadata_matches_provider_defaults(
+async def test_deepgram_rest_audio_format_matches_provider_defaults(
     encoding: str,
     container: str | None,
     content_type: str,
     sample_rate: int,
 ) -> None:
-    client = FakeClient()
-    response = await TextToSpeech(
-        client=cast(Any, client), encoding=AudioEncoding(encoding)
-    ).generate("Hello")
-    assert response.container == container
-    assert response.content_type == content_type
-    assert response.sample_rate == sample_rate
-
-
-async def test_deepgram_rest_metadata_preserves_explicit_raw_output() -> None:
-    client = FakeClient()
-    response = await TextToSpeech(
-        client=cast(Any, client), container=AudioContainer.NONE
-    ).generate("Hello")
-    assert response.container == AudioContainer.NONE
-    assert response.content_type == "audio/pcm"
-    assert client.v1.generate_calls[0]["container"] == "none"
-
-
-async def test_reset_sample_rate_selects_the_new_encoding_default() -> None:
-    from vocalbin import RESET
-
-    client = FakeClient()
-    service = TextToSpeech(client=cast(Any, client), sample_rate=48000)
-    response = await service.generate(
-        "Hallo", encoding=AudioEncoding.MULAW, sample_rate=RESET
+    audio = await make_tts(FakeSdk(), encoding=AudioEncoding(encoding)).generate(
+        "Hello"
     )
-    assert response.sample_rate == 8000
-    assert client.v1.generate_calls[-1]["sample_rate"] == 8000
-    assert service.default_config.sample_rate == 48000
+
+    assert audio.format.container == container
+    assert audio.content_type == content_type
+    assert audio.format.sample_rate == sample_rate
+
+
+async def test_deepgram_rest_audio_format_preserves_explicit_raw_output() -> None:
+    sdk = FakeSdk()
+
+    audio = await make_tts(sdk, container=AudioContainer.NONE).generate("Hello")
+
+    assert audio.format.container is None
+    assert audio.content_type == "audio/pcm"
+    assert sdk.v1.generate_calls[0]["container"] == "none"
+
+
+async def test_deepgram_none_selects_the_default_of_the_new_encoding() -> None:
+    sdk = FakeSdk()
+    tts = make_tts(sdk, sample_rate=48000)
+
+    audio = await tts.generate("Hallo", encoding=AudioEncoding.MULAW, sample_rate=None)
+
+    assert audio.format.sample_rate == 8000
+    assert sdk.v1.generate_calls[-1]["sample_rate"] == 8000
+    assert tts.options.sample_rate == 48000
 
 
 async def test_deepgram_connect_reuses_the_socket_across_requests() -> None:
     connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
-    client = FakeClient(connection)
-    service = TextToSpeech(client=cast(Any, client))
-    await asyncio.gather(service.connect(), service.connect())
-    assert len(client.v1.calls) == 1
+    sdk = FakeSdk(connection)
+    client = Client(sdk_client=cast(Any, sdk))
+    tts = client.tts()
+
+    await asyncio.gather(tts.connect(), tts.connect())
+    assert len(sdk.v1.calls) == 1
     assert connection.texts == []
-    assert await collect(service.stream("First")) == [b"audio"]
-    assert await collect(service.stream("Second")) == [b"audio"]
-    assert len(client.v1.calls) == 1
+    assert await collect(tts.stream("First")) == [b"audio"]
+    # Handles with equal options share the socket one of them connected.
+    assert await collect(client.tts().stream("Second")) == [b"audio"]
+    assert len(sdk.v1.calls) == 1
     assert not connection.closed
-    await service.aclose()
-    await service.aclose()
+
+    await client.aclose()
+    await client.aclose()
     assert connection.closed
     with pytest.raises(RuntimeError, match="closed"):
-        await service.connect()
+        await tts.connect()
 
 
-async def test_deepgram_reconnects_for_changed_stream_options() -> None:
-    client = FakeClient()
+async def test_deepgram_warm_sockets_serve_only_their_own_options() -> None:
+    sdk = FakeSdk()
     connections: list[FakeConnection] = []
 
     def connect(**params: Any) -> FakeManager:
-        client.v1.calls.append(params)
+        sdk.v1.calls.append(params)
         connection = FakeConnection([b"audio", ControlMessage(type="Flushed")])
         connections.append(connection)
         return FakeManager(connection)
 
-    client.v1.connect = connect
-    service = TextToSpeech(client=cast(Any, client))
-    await service.connect()
-    await collect(service.stream("First", sample_rate=16000))
-    assert connections[0].closed
-    assert not connections[1].closed
-    assert len(client.v1.calls) == 2
-    await service.aclose()
+    sdk.v1.connect = connect  # type: ignore[method-assign]
+    client = Client(sdk_client=cast(Any, sdk))
+    tts = client.tts()
+    await tts.connect()
+
+    await collect(tts.stream("First", sample_rate=16000))
+    assert not connections[0].closed
     assert connections[1].closed
+
+    narrowband = tts.with_options(sample_rate=16000)
+    await narrowband.connect()
+    await collect(narrowband.stream("Second"))
+    await collect(tts.stream("Third"))
+    assert len(sdk.v1.calls) == 3
+
+    await client.aclose()
+    assert connections[0].closed
+    assert connections[2].closed
 
 
 async def test_deepgram_discards_incomplete_reused_streams() -> None:
     connection = FakeConnection([b"audio", b"more", ControlMessage(type="Flushed")])
-    client = FakeClient(connection)
-    service = TextToSpeech(client=cast(Any, client))
-    await service.connect()
-    stream = service.stream("First")
+    sdk = FakeSdk(connection)
+    client = Client(sdk_client=cast(Any, sdk))
+    tts = client.tts()
+    await tts.connect()
+
+    stream = tts.stream("First")
     assert await anext(stream) == b"audio"
     await stream.aclose()
     assert connection.closed
-    await collect(service.stream("Second"))
-    assert len(client.v1.calls) == 2
-    await service.aclose()
+
+    await collect(tts.stream("Second"))
+    assert len(sdk.v1.calls) == 2
+    await client.aclose()
 
 
 async def test_deepgram_close_during_connect_releases_the_late_socket() -> None:
-    client = FakeClient()
+    sdk = FakeSdk()
     entered = asyncio.Event()
     release = asyncio.Event()
 
@@ -627,14 +717,17 @@ async def test_deepgram_close_during_connect_releases_the_late_socket() -> None:
             await release.wait()
             return self.connection
 
-    client.v1.connect = lambda **params: SlowManager(client.v1.connection)
-    service = TextToSpeech(client=cast(Any, client))
-    opening = asyncio.create_task(service.connect())
+    sdk.v1.connect = lambda **params: SlowManager(  # type: ignore[method-assign]
+        sdk.v1.connection
+    )
+    client = Client(sdk_client=cast(Any, sdk))
+    opening = asyncio.create_task(client.tts().connect())
     await entered.wait()
-    closing = asyncio.create_task(service.aclose())
+    closing = asyncio.create_task(client.aclose())
     release.set()
     await asyncio.gather(opening, closing)
-    assert client.v1.connection.closed
+
+    assert sdk.v1.connection.closed
 
 
 async def test_deepgram_serializes_requests_without_mixing_audio() -> None:
@@ -657,15 +750,16 @@ async def test_deepgram_serializes_requests_without_mixing_audio() -> None:
                 yield await self.responses.get()
 
     connection = EchoConnection()
-    client = FakeClient(connection)
-    async with TextToSpeech(client=cast(Any, client)) as service:
-        await service.connect()
+    sdk = FakeSdk(connection)
+    async with Client(sdk_client=cast(Any, sdk)) as client:
+        tts = client.tts()
+        await tts.connect()
         first, second = await asyncio.gather(
-            collect(service.stream("first")), collect(service.stream("second"))
+            collect(tts.stream("first")), collect(tts.stream("second"))
         )
         assert first == [b"first"]
         assert second == [b"second"]
-        assert len(client.v1.calls) == 1
+        assert len(sdk.v1.calls) == 1
     assert connection.closed
 
 
@@ -683,36 +777,16 @@ async def test_deepgram_cancellation_during_text_input_invalidates_the_socket() 
             yield b"unreachable"
 
     connection = WaitingConnection([])
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)))
-    await service.connect()
-    task = asyncio.create_task(collect(service.stream_incremental(text())))
+    client = Client(sdk_client=cast(Any, FakeSdk(connection)))
+    tts = client.tts()
+    await tts.connect()
+    task = asyncio.create_task(collect(tts.stream(text())))
     await started.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert connection.closed
-    await service.aclose()
-
-
-class FlushingConnection(FakeConnection):
-    def __init__(self) -> None:
-        super().__init__([])
-        self.responses: asyncio.Queue[Any] = asyncio.Queue()
-        self.text = ""
-
-    async def send_text(self, message: Any) -> None:
-        self.text += message["text"]
-
-    async def send_control(self, message: Any) -> None:
-        self.controls.append(message)
-        self.responses.put_nowait(self.text.encode())
-        self.responses.put_nowait(ControlMessage(type="Flushed"))
-        self.text = ""
-        await asyncio.sleep(0)
-
-    async def __aiter__(self) -> AsyncIterator[Any]:
-        while True:
-            yield await self.responses.get()
+    await client.aclose()
 
 
 @pytest.mark.parametrize(
@@ -727,15 +801,9 @@ async def test_deepgram_flush_modes_drain_all_acknowledgements(
     mode: str, expected: list[bytes]
 ) -> None:
     connection = FlushingConnection()
-    service = TextToSpeech(
-        client=cast(Any, FakeClient(connection)), flush_on=cast(Any, mode)
-    )
-    assert (
-        await collect(
-            service.stream_incremental(text_stream("one", "", "two", "three"))
-        )
-        == expected
-    )
+    tts = make_tts(FakeSdk(connection), flush_on=mode)
+
+    assert await collect(tts.stream(text_stream("one", "", "two", "three"))) == expected
     assert len(connection.controls) == len(expected)
     assert connection.closed
 
@@ -745,7 +813,7 @@ async def test_deepgram_flushes_first_audio_before_text_input_finishes(
     mode: str,
 ) -> None:
     connection = FlushingConnection()
-    client = FakeClient(connection)
+    sdk = FakeSdk(connection)
     release = asyncio.Event()
 
     async def phrases() -> AsyncIterator[str]:
@@ -753,46 +821,44 @@ async def test_deepgram_flushes_first_audio_before_text_input_finishes(
         await release.wait()
         yield "Second."
 
-    async with TextToSpeech(client=cast(Any, client)) as service:
-        await service.connect()
-        stream = service.stream_incremental(phrases(), flush_on=cast(Any, mode))
+    async with Client(sdk_client=cast(Any, sdk)) as client:
+        tts = client.tts()
+        await tts.connect()
+        stream = tts.stream(phrases(), flush_on=cast(Any, mode))
         try:
             assert await asyncio.wait_for(anext(stream), 2) == b"First."
             assert not release.is_set()
             release.set()
             assert [chunk async for chunk in stream] == [b"Second."]
             assert not connection.closed
-            assert await collect(service.stream("Next.")) == [b"Next."]
-            assert len(client.v1.calls) == 1
+            assert await collect(tts.stream("Next.")) == [b"Next."]
+            assert len(sdk.v1.calls) == 1
         finally:
             release.set()
             await stream.aclose()
 
 
-async def test_deepgram_flush_mode_can_be_overridden_without_an_empty_final_flush() -> (
-    None
-):
+async def test_deepgram_flush_mode_can_be_overridden_per_call() -> None:
     connection = FlushingConnection()
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)), flush_on="chunk")
-    await collect(
-        service.stream_incremental(
-            text_stream("one", "two"), config=TextToSpeechConfig(), flush_on="end"
-        )
-    )
+    tts = make_tts(FakeSdk(connection), flush_on="chunk")
+
+    await collect(tts.stream(text_stream("one", "two"), flush_on="end"))
     assert len(connection.controls) == 1
-    assert service.flush_on == "chunk"
-    await collect(service.stream("single", flush_on="first_chunk"))
+    assert tts.options.flush_on == "chunk"
+
+    await collect(tts.stream("single", flush_on="first_chunk"))
     assert len(connection.controls) == 2
 
 
 async def test_deepgram_rejects_invalid_flush_modes_before_connecting() -> None:
-    client = FakeClient()
-    with pytest.raises(ValueError, match="flush_on"):
-        TextToSpeech(client=cast(Any, client), flush_on=cast(Any, "unknown"))
-    service = TextToSpeech(client=cast(Any, client))
-    with pytest.raises(ValueError, match="flush_on"):
-        await collect(service.stream("Hi", flush_on=cast(Any, "unknown")))
-    assert not client.v1.calls
+    sdk = FakeSdk()
+
+    with pytest.raises(ValidationError, match="flush_on"):
+        make_tts(sdk, flush_on="unknown")
+    with pytest.raises(ValidationError, match="flush_on"):
+        make_tts(sdk).stream("Hi", flush_on=cast(Any, "unknown"))
+
+    assert not sdk.v1.calls
 
 
 async def test_deepgram_flushes_respect_the_rolling_provider_limit(
@@ -811,15 +877,17 @@ async def test_deepgram_flushes_respect_the_rolling_provider_limit(
     monkeypatch.setattr(_connection, "monotonic", lambda: now[0])
     monkeypatch.setattr(_connection, "sleep", sleep)
     connection = FlushingConnection()
-    service = TextToSpeech(client=cast(Any, FakeClient(connection)), flush_on="chunk")
-    result = await collect(service.stream_incremental(text_stream(*["phrase"] * 21)))
+    tts = make_tts(FakeSdk(connection), flush_on="chunk")
+
+    result = await collect(tts.stream(text_stream(*["phrase"] * 21)))
+
     assert result == [b"phrase"] * 21
     assert waits == [60.0]
     assert len(connection.controls) == 21
 
 
 async def test_deepgram_default_streams_use_independent_sockets() -> None:
-    client = FakeClient()
+    sdk = FakeSdk()
     connections: list[FlushingConnection] = []
 
     def connect(**params: Any) -> FakeManager:
@@ -827,18 +895,165 @@ async def test_deepgram_default_streams_use_independent_sockets() -> None:
         connections.append(connection)
         return FakeManager(connection)
 
-    client.v1.connect = connect
-    service = TextToSpeech(client=cast(Any, client))
-    first = service.stream("first")
+    sdk.v1.connect = connect  # type: ignore[method-assign]
+    client = Client(sdk_client=cast(Any, sdk))
+    tts = client.tts()
+    first = tts.stream("first")
     try:
         assert await anext(first) == b"first"
         async with asyncio.timeout(2):
-            assert await collect(service.stream("second")) == [b"second"]
+            assert await collect(tts.stream("second")) == [b"second"]
         assert connections[1].closed
         assert not connections[0].closed
-        await service.aclose()
+        await client.aclose()
         assert connections[0].closed
         with pytest.raises(RuntimeError, match="closed"):
-            await anext(service.stream("third"))
+            await anext(tts.stream("third"))
     finally:
         await first.aclose()
+
+
+async def test_deepgram_session_synthesizes_where_the_caller_flushes() -> None:
+    connection = FlushingConnection()
+    # A session leaves the flush points to the caller, whatever flush_on says.
+    tts = make_tts(FakeSdk(connection), flush_on="chunk")
+
+    async with tts.session() as speech:
+        await speech.flush()
+        await speech.send("one")
+        await speech.flush()
+        await speech.flush()
+        await speech.send("two")
+        await speech.send("three")
+        await speech.finish()
+        chunks = await collect(speech)
+
+    assert chunks == [b"one", b"twothree"]
+    assert speech.format == AudioFormat(Encoding.PCM_S16LE, 24000)
+    assert len(connection.controls) == 2
+    assert connection.closed
+
+
+async def test_deepgram_session_delivers_audio_before_the_text_is_finished() -> None:
+    connection = FlushingConnection()
+    tts = make_tts(FakeSdk(connection))
+
+    async with tts.session(sample_rate=16000) as speech, asyncio.timeout(2):
+        await speech.send("First.")
+        await speech.flush()
+        assert await anext(speech) == b"First."
+        await speech.send("Second.")
+        await speech.finish()
+        assert await collect(speech) == [b"Second."]
+
+    assert speech.format.sample_rate == 16000
+
+
+async def test_deepgram_session_can_be_left_before_it_finishes() -> None:
+    connection = FlushingConnection()
+    tts = make_tts(FakeSdk(connection))
+
+    async with tts.session() as speech:
+        await speech.send("Hallo")
+        await asyncio.sleep(0)
+
+    assert connection.closed
+
+
+async def test_deepgram_rest_failures_are_raised_as_vocalbin_errors(
+    deepgram_api_error: Any,
+) -> None:
+    sdk = FakeSdk()
+
+    async def generate(**kwargs: Any) -> AsyncIterator[bytes]:
+        raise deepgram_api_error(
+            status_code=400,
+            headers={"dg-request-id": "header-id"},
+            body={"err_code": "INVALID", "err_msg": "Bad model", "request_id": "id"},
+        )
+        yield b""
+
+    sdk.v1.audio = SimpleNamespace(generate=generate)
+
+    with pytest.raises(TextToSpeechError, match="Bad model") as error:
+        await make_tts(sdk).generate("Hallo")
+
+    assert error.value.provider == "deepgram"
+    assert error.value.error_code == "INVALID"
+    assert error.value.status_code == 400
+    assert error.value.request_id == "id"
+
+
+async def test_deepgram_handshake_failures_do_not_leak_the_api_key(
+    deepgram_api_error: Any,
+) -> None:
+    sdk = FakeSdk()
+
+    class RejectingManager(FakeManager):
+        async def __aenter__(self) -> FakeConnection:
+            raise deepgram_api_error(
+                status_code=401,
+                headers={"Authorization": "Token secret"},
+                body="Websocket initialized with invalid credentials.",
+            )
+
+    sdk.v1.connect = lambda **params: RejectingManager(  # type: ignore[method-assign]
+        sdk.v1.connection
+    )
+    client = Client(sdk_client=cast(Any, sdk))
+    tts = client.tts()
+
+    with pytest.raises(TextToSpeechError, match="invalid credentials") as error:
+        await collect(tts.stream("Hallo"))
+    assert error.value.status_code == 401
+    assert "secret" not in str(error.value.__cause__)
+
+    with pytest.raises(TextToSpeechError, match="invalid credentials"):
+        await tts.connect()
+    await client.aclose()
+
+
+def test_deepgram_errors_without_a_body_keep_the_request_id(
+    deepgram_api_error: Any,
+) -> None:
+    with (
+        pytest.raises(SpeechToTextError, match="status 502") as error,
+        deepgram_errors.translate_errors(SpeechToTextError),
+    ):
+        raise deepgram_api_error(
+            status_code=502, headers={"DG-Request-Id": "header-id"}
+        )
+
+    assert error.value.request_id == "header-id"
+    assert error.value.error_code is None
+
+
+async def test_deepgram_socket_failures_are_raised_as_vocalbin_errors(
+    deepgram_api_error: Any, websocket_exception: Any
+) -> None:
+    connection = FakeConnection([], send_error=websocket_exception("socket broke"))
+    tts = make_tts(FakeSdk(connection))
+
+    with pytest.raises(TextToSpeechError, match="socket broke") as error:
+        await collect(tts.stream("Hallo"))
+
+    assert error.value.status_code is None
+
+
+def test_deepgram_errors_pass_through_without_the_optional_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_import = builtins.__import__
+
+    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "deepgram.core.api_error":
+            raise ImportError("blocked for test")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", blocked_import)
+
+    with (
+        pytest.raises(RuntimeError, match="unrelated"),
+        deepgram_errors.translate_errors(TextToSpeechError),
+    ):
+        raise RuntimeError("unrelated")

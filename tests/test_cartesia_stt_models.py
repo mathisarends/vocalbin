@@ -1,11 +1,10 @@
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from vocalbin.cartesia import (
     SpeechToTextConfig,
     SpeechToTextEncoding,
     SpeechToTextModel,
-    events,
 )
 
 
@@ -73,15 +72,3 @@ def test_cartesia_stt_config_rejects_misordered_thresholds() -> None:
             turn_start_threshold=0.5,
             turn_eager_end_threshold=0.5,
         )
-
-
-def test_cartesia_stt_event_union_is_discriminated() -> None:
-    event = TypeAdapter(events.Event).validate_python(
-        {
-            "type": "turn.end",
-            "request_id": "request-id",
-            "transcript": "Hello",
-        }
-    )
-
-    assert isinstance(event, events.TurnEnd)
