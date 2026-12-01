@@ -64,6 +64,7 @@ architecture:
       required: [client, config]
 
 style:
+  private_modules: forbid
   reexports: all
   str_enum_values: explicit
 
@@ -85,6 +86,7 @@ rules:
   idioms/loop-invariant-collection: warning
   idioms/redundant-getattr: warning
   layout/definition-order: warning
+  layout/forbidden-private-module: error
   layout/reexport-only-module: warning
   layout/misplaced-module-logger: warning
   layout/redundant-comment: warning

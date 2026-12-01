@@ -14,7 +14,7 @@ from vocalbin import (
     VocalbinError,
     events,
 )
-from vocalbin._handles import OptionsHandle
+from vocalbin.handles import OptionsHandle
 
 
 @pytest.mark.parametrize(

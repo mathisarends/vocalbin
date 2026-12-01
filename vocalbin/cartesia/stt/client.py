@@ -5,12 +5,12 @@ from collections.abc import AsyncGenerator, AsyncIterable
 from typing import TYPE_CHECKING, Any, Self, Unpack
 
 from vocalbin import events, ports
-from vocalbin._handles import OptionsHandle
-from vocalbin._tasks import stop_task
-from vocalbin.cartesia._errors import translate_errors
+from vocalbin.cartesia.errors import translate_errors
 from vocalbin.cartesia.stt.models import SpeechToTextConfig, SpeechToTextOptions
 from vocalbin.errors import SpeechToTextError
+from vocalbin.handles import OptionsHandle
 from vocalbin.streams import Stream
+from vocalbin.tasks import stop_task
 
 if TYPE_CHECKING:
     from cartesia.resources.stt.auto_finalize import (

@@ -7,14 +7,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Self, Unpack, cast
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
-from vocalbin.deepgram._errors import translate_errors
+from vocalbin.deepgram.errors import translate_errors
 from vocalbin.deepgram.stt.models import (
     SpeechToTextConfig,
     SpeechToTextOptions,
     Transcript,
 )
 from vocalbin.errors import SpeechToTextError
+from vocalbin.handles import OptionsHandle
 
 if TYPE_CHECKING:
     from deepgram import ListenV1Response

@@ -8,11 +8,11 @@ from contextlib import closing
 from typing import TYPE_CHECKING, Any, Self, Unpack
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
-from vocalbin._text import validate_text
 from vocalbin.audio import Audio
+from vocalbin.handles import OptionsHandle
 from vocalbin.piper.tts.models import TextToSpeechConfig, TextToSpeechOptions
 from vocalbin.streams import SpeechStream
+from vocalbin.text import validate_text
 
 if TYPE_CHECKING:
     from piper import PiperVoice

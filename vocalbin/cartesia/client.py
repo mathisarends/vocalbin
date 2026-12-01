@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Unpack
 
-from vocalbin.cartesia._errors import translate_errors
 from vocalbin.cartesia.credentials import Credentials
+from vocalbin.cartesia.errors import translate_errors
 from vocalbin.cartesia.stt.client import SpeechToText
 from vocalbin.cartesia.stt.models import SpeechToTextOptions
 from vocalbin.cartesia.tts.client import TextToSpeech

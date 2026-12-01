@@ -9,7 +9,6 @@ from urllib.parse import urlencode
 
 from vocalbin.openai.credentials import Credentials
 from vocalbin.openai.realtime import ports
-from vocalbin.openai.realtime._resampling import _MicrophoneResampler
 from vocalbin.openai.realtime.audio import MicrophoneInput
 from vocalbin.openai.realtime.base import (
     TRANSCRIPTION_SPEC,
@@ -36,6 +35,7 @@ from vocalbin.openai.realtime.models import (
     TranslationConfig,
     TranslationOptions,
 )
+from vocalbin.openai.realtime.resampling import _MicrophoneResampler
 
 
 async def _connect_websocket(url: str, headers: dict[str, str]) -> Any:

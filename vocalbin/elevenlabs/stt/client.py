@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self, Unpack
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
-from vocalbin.elevenlabs._errors import translate_errors
+from vocalbin.elevenlabs.errors import translate_errors
 from vocalbin.elevenlabs.stt.models import SpeechToTextConfig, SpeechToTextOptions
 from vocalbin.errors import SpeechToTextError
+from vocalbin.handles import OptionsHandle
 from vocalbin.transcript import Transcript
 
 if TYPE_CHECKING:

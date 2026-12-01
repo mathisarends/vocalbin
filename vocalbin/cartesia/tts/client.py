@@ -5,14 +5,14 @@ from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from typing import TYPE_CHECKING, Any, Self, Unpack
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
-from vocalbin._tasks import stop_task
-from vocalbin._text import validate_text
 from vocalbin.audio import Audio
-from vocalbin.cartesia._errors import translate_errors
+from vocalbin.cartesia.errors import translate_errors
 from vocalbin.cartesia.tts.models import TextToSpeechConfig, TextToSpeechOptions
 from vocalbin.errors import TextToSpeechError
+from vocalbin.handles import OptionsHandle
 from vocalbin.streams import Flush, SpeechSession, SpeechStream
+from vocalbin.tasks import stop_task
+from vocalbin.text import validate_text
 
 if TYPE_CHECKING:
     from cartesia.resources.tts import AsyncWebSocketContext

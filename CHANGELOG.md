@@ -7,6 +7,12 @@ It is a breaking change; the table below maps the old calls to the new ones.
 
 ### Changed
 
+- Direct imports of underscore-prefixed implementation modules must drop the
+  leading underscore from the final component. For example, use
+  `vocalbin.deepgram.tts.connection` in place of
+  `vocalbin.deepgram.tts._connection`. The same rename applies to the core
+  `handles`, `tasks` and `text` modules, each provider's `_errors` module,
+  OpenAI STT's `_upload`, and OpenAI Realtime's `_resampling`.
 - `vocalbin.openai.realtime.events.__all__` has been removed. Code that reads
   the list or uses a wildcard import should import the event types it needs
   explicitly, for example `from vocalbin.openai.realtime.events import TranscriptDelta`.

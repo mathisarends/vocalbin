@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Self, Unpack, cast
 from openai.types.audio import TranscriptionCreateResponse
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
 from vocalbin.errors import SpeechToTextError
-from vocalbin.openai._errors import translate_errors
-from vocalbin.openai.stt._upload import transcribe_file
+from vocalbin.handles import OptionsHandle
+from vocalbin.openai.errors import translate_errors
 from vocalbin.openai.stt.models import SpeechToTextConfig, SpeechToTextOptions
+from vocalbin.openai.stt.upload import transcribe_file
 from vocalbin.transcript import Transcript
 
 if TYPE_CHECKING:

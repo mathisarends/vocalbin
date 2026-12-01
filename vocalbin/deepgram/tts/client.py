@@ -7,12 +7,9 @@ from typing import TYPE_CHECKING, Any, Self, Unpack
 from pydantic import BaseModel
 
 from vocalbin import ports
-from vocalbin._handles import OptionsHandle
-from vocalbin._tasks import stop_task
-from vocalbin._text import validate_text
 from vocalbin.audio import Audio
-from vocalbin.deepgram._errors import translate_errors
-from vocalbin.deepgram.tts._connection import _Lease
+from vocalbin.deepgram.errors import translate_errors
+from vocalbin.deepgram.tts.connection import _Lease
 from vocalbin.deepgram.tts.models import (
     AudioContainer,
     AudioEncoding,
@@ -21,7 +18,10 @@ from vocalbin.deepgram.tts.models import (
     TextToSpeechOptions,
 )
 from vocalbin.errors import TextToSpeechError
+from vocalbin.handles import OptionsHandle
 from vocalbin.streams import Flush, SpeechSession, SpeechStream
+from vocalbin.tasks import stop_task
+from vocalbin.text import validate_text
 
 if TYPE_CHECKING:
     from vocalbin.deepgram.client import Client

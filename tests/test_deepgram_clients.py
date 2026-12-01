@@ -26,8 +26,8 @@ from vocalbin.deepgram import (
     TextToSpeech,
     TextToSpeechModel,
 )
-from vocalbin.deepgram import _errors as deepgram_errors
 from vocalbin.deepgram import client as deepgram_client
+from vocalbin.deepgram import errors as deepgram_errors
 from vocalbin.deepgram.tts import client as deepgram_tts_client
 
 
@@ -866,7 +866,7 @@ async def test_deepgram_rejects_invalid_flush_modes_before_connecting() -> None:
 async def test_deepgram_flushes_respect_the_rolling_provider_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from vocalbin.deepgram.tts import _connection
+    from vocalbin.deepgram.tts import connection as connection_module
 
     now = [10.0]
     waits: list[float] = []
@@ -876,8 +876,8 @@ async def test_deepgram_flushes_respect_the_rolling_provider_limit(
         now[0] += delay
         await asyncio.sleep(0)
 
-    monkeypatch.setattr(_connection, "monotonic", lambda: now[0])
-    monkeypatch.setattr(_connection, "sleep", sleep)
+    monkeypatch.setattr(connection_module, "monotonic", lambda: now[0])
+    monkeypatch.setattr(connection_module, "sleep", sleep)
     connection = FlushingConnection()
     tts = make_tts(FakeSdk(connection), flush_on="chunk")
 

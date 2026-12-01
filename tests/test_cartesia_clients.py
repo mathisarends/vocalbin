@@ -16,7 +16,6 @@ from vocalbin import (
     TextToSpeechError,
     ports,
 )
-from vocalbin._tasks import stop_task
 from vocalbin.cartesia import (
     AudioEncoding,
     Client,
@@ -26,8 +25,9 @@ from vocalbin.cartesia import (
     TextToSpeechOptions,
     WavOutputFormat,
 )
-from vocalbin.cartesia import _errors as cartesia_errors
 from vocalbin.cartesia import client as cartesia_client
+from vocalbin.cartesia import errors as cartesia_errors
+from vocalbin.tasks import stop_task
 
 
 class FakeBinaryResponse:
