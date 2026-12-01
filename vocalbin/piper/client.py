@@ -63,16 +63,15 @@ class Client(AsyncClosable, Connectable):
         await self._load_voice()
 
     async def _load_voice(self) -> PiperVoice:
-        if self._voice is None:
-            async with self._load_lock:
-                if self._voice is None:
-                    assert self._model_path is not None
-                    voice = await asyncio.to_thread(
-                        _create_voice, self._model_path, self._config_path
-                    )
-                    self._sample_rate = voice.config.sample_rate
-                    self._voice = voice
-        return self._voice
+        async with self._load_lock:
+            if self._voice is None:
+                assert self._model_path is not None
+                voice = await asyncio.to_thread(
+                    _create_voice, self._model_path, self._config_path
+                )
+                self._sample_rate = voice.config.sample_rate
+                self._voice = voice
+            return self._voice
 
     def _voice_description_path(self) -> Path:
         if self._config_path is not None:
