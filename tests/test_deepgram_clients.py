@@ -960,17 +960,13 @@ async def test_deepgram_session_can_be_left_before_it_finishes() -> None:
     assert connection.closed
 
 
-def api_error(**kwargs: Any) -> Exception:
-    from deepgram.core.api_error import ApiError
-
-    return ApiError(**kwargs)
-
-
-async def test_deepgram_rest_failures_are_raised_as_vocalbin_errors() -> None:
+async def test_deepgram_rest_failures_are_raised_as_vocalbin_errors(
+    deepgram_api_error: Any,
+) -> None:
     sdk = FakeSdk()
 
     async def generate(**kwargs: Any) -> AsyncIterator[bytes]:
-        raise api_error(
+        raise deepgram_api_error(
             status_code=400,
             headers={"dg-request-id": "header-id"},
             body={"err_code": "INVALID", "err_msg": "Bad model", "request_id": "id"},
@@ -988,12 +984,14 @@ async def test_deepgram_rest_failures_are_raised_as_vocalbin_errors() -> None:
     assert error.value.request_id == "id"
 
 
-async def test_deepgram_handshake_failures_do_not_leak_the_api_key() -> None:
+async def test_deepgram_handshake_failures_do_not_leak_the_api_key(
+    deepgram_api_error: Any,
+) -> None:
     sdk = FakeSdk()
 
     class RejectingManager(FakeManager):
         async def __aenter__(self) -> FakeConnection:
-            raise api_error(
+            raise deepgram_api_error(
                 status_code=401,
                 headers={"Authorization": "Token secret"},
                 body="Websocket initialized with invalid credentials.",
@@ -1015,21 +1013,25 @@ async def test_deepgram_handshake_failures_do_not_leak_the_api_key() -> None:
     await client.aclose()
 
 
-def test_deepgram_errors_without_a_body_keep_the_request_id() -> None:
+def test_deepgram_errors_without_a_body_keep_the_request_id(
+    deepgram_api_error: Any,
+) -> None:
     with (
         pytest.raises(SpeechToTextError, match="status 502") as error,
         deepgram_errors.translate_errors(SpeechToTextError),
     ):
-        raise api_error(status_code=502, headers={"DG-Request-Id": "header-id"})
+        raise deepgram_api_error(
+            status_code=502, headers={"DG-Request-Id": "header-id"}
+        )
 
     assert error.value.request_id == "header-id"
     assert error.value.error_code is None
 
 
-async def test_deepgram_socket_failures_are_raised_as_vocalbin_errors() -> None:
-    from websockets.exceptions import WebSocketException
-
-    connection = FakeConnection([], send_error=WebSocketException("socket broke"))
+async def test_deepgram_socket_failures_are_raised_as_vocalbin_errors(
+    deepgram_api_error: Any, websocket_exception: Any
+) -> None:
+    connection = FakeConnection([], send_error=websocket_exception("socket broke"))
     tts = make_tts(FakeSdk(connection))
 
     with pytest.raises(TextToSpeechError, match="socket broke") as error:

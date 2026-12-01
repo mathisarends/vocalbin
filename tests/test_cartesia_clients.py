@@ -438,20 +438,21 @@ async def test_cartesia_stream_propagates_sender_errors() -> None:
     assert context.cancelled
 
 
-async def test_cartesia_sdk_failures_are_raised_as_vocalbin_errors() -> None:
-    cartesia = pytest.importorskip("cartesia")
-    failure = cartesia.WebSocketConnectionClosedError("lost", unsent_messages=[])
+async def test_cartesia_sdk_failures_are_raised_as_vocalbin_errors(
+    cartesia_error: Any,
+) -> None:
+    failure = cartesia_error("lost")
     sdk = FakeSdk([FakeContext([], push_error=failure)])
 
     async def fail(**kwargs: Any) -> FakeBinaryResponse:
-        raise cartesia.CartesiaError("")
+        raise cartesia_error("")
 
     sdk.tts.generate = fail  # type: ignore[method-assign]
     tts = client_for(sdk).tts(voice_id="voice-id")
 
     with pytest.raises(TextToSpeechError, match="lost") as streamed:
         await collect(tts.stream("Hallo"))
-    with pytest.raises(TextToSpeechError, match="CartesiaError") as generated:
+    with pytest.raises(TextToSpeechError, match=cartesia_error.__name__) as generated:
         await tts.generate("Hallo")
 
     assert streamed.value.__cause__ is failure
@@ -459,13 +460,14 @@ async def test_cartesia_sdk_failures_are_raised_as_vocalbin_errors() -> None:
     assert generated.value.status_code is None
 
 
-async def test_cartesia_connect_failures_are_raised_as_vocalbin_errors() -> None:
-    cartesia = pytest.importorskip("cartesia")
+async def test_cartesia_connect_failures_are_raised_as_vocalbin_errors(
+    cartesia_error: Any,
+) -> None:
     sdk = FakeSdk()
 
     class FailingManager(FakeConnectionManager):
         async def __aenter__(self) -> FakeConnection:
-            raise cartesia.CartesiaError("handshake rejected")
+            raise cartesia_error("handshake rejected")
 
     sdk.tts.manager = FailingManager(sdk.connection)
 

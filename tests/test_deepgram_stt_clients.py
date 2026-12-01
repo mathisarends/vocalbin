@@ -728,12 +728,12 @@ async def test_deepgram_turn_events_extend_the_shared_events() -> None:
     assert turn.turn_index == 2
 
 
-async def test_deepgram_stt_failures_are_raised_as_vocalbin_errors() -> None:
-    from deepgram.core.api_error import ApiError
-
+async def test_deepgram_stt_failures_are_raised_as_vocalbin_errors(
+    deepgram_api_error: Any,
+) -> None:
     class FailingMedia(FakeMedia):
         async def transcribe_file(self, **kwargs: Any) -> Any:
-            raise ApiError(
+            raise deepgram_api_error(
                 status_code=402,
                 body={"err_code": "ASR_PAYMENT_REQUIRED", "err_msg": "Out of credits"},
             )

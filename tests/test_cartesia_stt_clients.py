@@ -229,9 +229,10 @@ async def test_cartesia_stt_listen_raises_typed_provider_error(
     assert connection.closed
 
 
-async def test_cartesia_stt_sdk_failures_are_raised_as_vocalbin_errors() -> None:
-    cartesia = pytest.importorskip("cartesia")
-    failure = cartesia.WebSocketConnectionClosedError("lost", unsent_messages=[])
+async def test_cartesia_stt_sdk_failures_are_raised_as_vocalbin_errors(
+    cartesia_error: Any,
+) -> None:
+    failure = cartesia_error("lost")
     connection = FakeConnection([], send_error=failure)
     stt = client_for(FakeSdk(connection)).stt()
 
