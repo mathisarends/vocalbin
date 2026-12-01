@@ -1,0 +1,74 @@
+version: 2
+
+project:
+  source_roots: [.]
+  root_packages: [vocalbin]
+  test_roots: [tests]
+  exclude:
+    - path: examples/**
+      reason: Examples are consumer applications outside the library architecture.
+    - path: scripts/**
+      reason: Benchmark and voice generation scripts are development tools.
+
+architecture:
+  layers:
+    core:
+      modules: [vocalbin]
+    openai_credentials:
+      modules: [vocalbin.openai.credentials]
+    realtime:
+      modules: [vocalbin.openai.realtime]
+      may_depend_on: [openai_credentials]
+    openai:
+      modules: [vocalbin.openai]
+      may_depend_on: [core, openai_credentials, realtime]
+    cartesia:
+      modules: [vocalbin.cartesia]
+      may_depend_on: [core]
+    deepgram:
+      modules: [vocalbin.deepgram]
+      may_depend_on: [core]
+    elevenlabs:
+      modules: [vocalbin.elevenlabs]
+      may_depend_on: [core]
+    piper:
+      modules: [vocalbin.piper]
+      may_depend_on: [core]
+  packages:
+    speech:
+      match: vocalbin
+      required: [ports]
+    realtime:
+      match: vocalbin.openai.realtime
+      required: [ports, models]
+    openai:
+      match: vocalbin.openai
+      required: [client, credentials]
+    cartesia:
+      match: vocalbin.cartesia
+      required: [client, credentials]
+    deepgram:
+      match: vocalbin.deepgram
+      required: [client, credentials]
+    elevenlabs:
+      match: vocalbin.elevenlabs
+      required: [client, credentials]
+    piper:
+      match: vocalbin.piper
+      required: [client, config]
+
+style:
+  reexports: all
+  str_enum_values: explicit
+
+rules:
+  architecture/layer-boundary: error
+  architecture/shared-imports-feature: error
+  architecture/uncovered-source: error
+  architecture/missing-required-module: error
+  frameworks/prefer-secret-type: warning
+  layout/redundant-comment: warning
+  modeling/str-enum-value-convention: warning
+  typing/implicit-optional-default: warning
+  visibility/misplaced-dunder-all: error
+  visibility/reexport-convention: warning

@@ -7,12 +7,19 @@ Read the [vision](../../vision.md) for what belongs in the library and
 uv sync --all-extras
 uv run ruff check .
 uv run ruff format --check .
+uv run smelt check --fail-on warning
 uv run mypy
 uv run pytest
 ```
 
 Tests run offline against fake clients and require 100% statement and branch
 coverage.
+
+The provider boundaries and source conventions are defined in
+[`smelt.yml`](../../smelt.yml). Run `uv run smelt context <path> --guide` to see
+the rules for a module. To install the matching Codex skill for this checkout,
+run `uv run smelt skill install`. After upgrading Smelt, refresh the installed
+copy with `uv run smelt skill install --force`.
 
 ## Maintain the docs
 

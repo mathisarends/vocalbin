@@ -92,6 +92,20 @@ def install_connection(
     monkeypatch.setattr(realtime_module, "_connect_websocket", connect)
 
 
+def test_realtime_keeps_falsy_audio_input() -> None:
+    class EmptyInput(AudioStreamInput):
+        def __len__(self) -> int:
+            return 0
+
+    source = EmptyInput(chunks())
+    transcriber = Transcriber(audio_input=source, provider=DummyProvider())
+    translator = Translator(
+        target_language="en", audio_input=source, provider=DummyProvider()
+    )
+    assert transcriber._audio_input is source
+    assert translator._audio_input is source
+
+
 def test_realtime_transcriber_takes_its_options_as_keywords() -> None:
     audio_input = AudioStreamInput(chunks())
 

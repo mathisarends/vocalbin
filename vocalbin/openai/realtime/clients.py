@@ -147,7 +147,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         *,
         spec: RealtimeSessionSpec[EventT],
         session_update: RealtimeSessionUpdate,
-        audio_input: ports.AudioInput,
+        audio_input: ports.AudioInput | None,
         provider: ports.Provider,
         model: str,
     ) -> None:
@@ -157,7 +157,9 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         self._stop_lock = asyncio.Lock()
         self._spec: RealtimeSessionSpec[EventT] = spec
         self._session_update = session_update
-        self._audio_input = audio_input
+        self._audio_input = (
+            audio_input if audio_input is not None else MicrophoneInput()
+        )
         self._connection = _RealtimeWebSocket(provider, spec.session_type, model)
         self._sender_task: asyncio.Task[None] | None = None
         self._sender_error: Exception | None = None
@@ -309,7 +311,7 @@ class Transcriber(
         super().__init__(
             spec=TRANSCRIPTION_SPEC,
             session_update=RealtimeTranscriptionSessionUpdate.from_config(self.options),
-            audio_input=audio_input or MicrophoneInput(),
+            audio_input=audio_input,
             provider=resolved_provider,
             model=self.options.model,
         )
@@ -369,7 +371,7 @@ class Translator(
         super().__init__(
             spec=TRANSLATION_SPEC,
             session_update=RealtimeTranslationSessionUpdate.from_config(self.options),
-            audio_input=audio_input or MicrophoneInput(),
+            audio_input=audio_input,
             provider=resolved_provider,
             model=self.options.model,
         )
