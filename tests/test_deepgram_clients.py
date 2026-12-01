@@ -42,8 +42,8 @@ class ControlMessage(BaseModel):
 
 class WarningMessage(BaseModel):
     type: str = "Warning"
-    warn_msg: str
-    warn_code: str
+    description: str
+    code: str
 
 
 class FakeConnection:
@@ -61,8 +61,8 @@ class FakeConnection:
             raise self.send_error
         self.texts.append(message)
 
-    async def send_control(self, message: Any) -> None:
-        self.controls.append(message)
+    async def send_flush(self) -> None:
+        self.controls.append("Flush")
 
     async def __aiter__(self) -> AsyncIterator[Any]:
         for message in self.messages:
@@ -107,8 +107,8 @@ class FlushingConnection(FakeConnection):
     async def send_text(self, message: Any) -> None:
         self.text += message["text"]
 
-    async def send_control(self, message: Any) -> None:
-        self.controls.append(message)
+    async def send_flush(self) -> None:
+        self.controls.append("Flush")
         self.responses.put_nowait(self.text.encode())
         self.responses.put_nowait(ControlMessage(type="Flushed"))
         self.text = ""
@@ -144,9 +144,6 @@ def socket_messages(monkeypatch: pytest.MonkeyPatch) -> None:
         deepgram_tts_client,
         "_text_message",
         lambda text: {"type": "Speak", "text": text},
-    )
-    monkeypatch.setattr(
-        deepgram_tts_client, "_flush_message", lambda: {"type": "Flush"}
     )
 
 
@@ -267,7 +264,7 @@ async def test_deepgram_tts_streams_audio_chunks() -> None:
     assert chunks == [b"au", b"dio"]
     assert speech.format == AudioFormat(Encoding.PCM_S16LE, 24000)
     assert connection.texts == [{"type": "Speak", "text": "Hallo aus vocalbin!"}]
-    assert connection.controls == [{"type": "Flush"}]
+    assert connection.controls == ["Flush"]
     assert connection.closed
     assert sdk.v1.calls == [
         {"model": "aura-2-thalia-en", "encoding": "linear16", "sample_rate": "24000"}
@@ -320,9 +317,17 @@ async def test_deepgram_tts_stream_stops_when_the_socket_closes() -> None:
     assert connection.closed
 
 
+async def test_deepgram_tts_stream_ignores_unknown_messages() -> None:
+    connection = FakeConnection(
+        [b"audio", {"type": "NewMessage"}, ControlMessage(type="Flushed")]
+    )
+
+    assert await collect(make_tts(FakeSdk(connection)).stream("Hallo")) == [b"audio"]
+
+
 async def test_deepgram_tts_stream_raises_typed_provider_error() -> None:
     connection = FakeConnection(
-        [WarningMessage(warn_msg="Text is too long", warn_code="TEXT_TOO_LONG")]
+        [WarningMessage(description="Text is too long", code="TEXT_TOO_LONG")]
     )
     tts = make_tts(FakeSdk(connection))
 
@@ -534,17 +539,13 @@ def test_deepgram_tts_socket_messages_use_the_official_sdk(
     original_import = builtins.__import__
 
     def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "deepgram.extensions.types.sockets":
-            return SimpleNamespace(
-                SpeakV1TextMessage=lambda *, type, text: (type, text),
-                SpeakV1ControlMessage=lambda *, type: type,
-            )
+        if name == "deepgram.speak.v1.types":
+            return SimpleNamespace(SpeakV1Text=lambda *, text: ("Speak", text))
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
 
     assert deepgram_tts_client._text_message("Hallo") == ("Speak", "Hallo")
-    assert deepgram_tts_client._flush_message() == "Flush"
 
 
 async def test_deepgram_tts_overrides_use_the_codec_sample_rate() -> None:
@@ -740,7 +741,7 @@ async def test_deepgram_serializes_requests_without_mixing_audio() -> None:
         async def send_text(self, message: Any) -> None:
             self.text += message["text"]
 
-        async def send_control(self, message: Any) -> None:
+        async def send_flush(self) -> None:
             self.responses.put_nowait(self.text.encode())
             self.responses.put_nowait(ControlMessage(type="Flushed"))
             self.text = ""

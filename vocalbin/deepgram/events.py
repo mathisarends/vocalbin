@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from vocalbin import events
@@ -8,12 +10,23 @@ class Word(BaseModel):
 
     word: str
     confidence: float
+    start: float | None = None
+    end: float | None = None
+
+
+class StreamWarning(events.Event):
+    type: Literal["warning"] = "warning"
+    code: str
+    description: str
 
 
 class _TurnDetails(BaseModel):
     turn_index: int
     words: list[Word] = Field(default_factory=list)
     end_of_turn_confidence: float
+    # Reported only by flux-general-multi and with language hints, respectively.
+    languages: list[str] | None = None
+    languages_hinted: list[str] | None = None
 
 
 # Each event extends its provider-neutral counterpart, so code that matches on

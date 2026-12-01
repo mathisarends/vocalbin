@@ -98,18 +98,11 @@ async def _send_audio(
     async for chunk in audio:
         if not chunk:
             continue
-        # The SDK annotates a model here but sends raw binary on the wire.
-        await connection.send_media(chunk)  # type: ignore[arg-type]
+        await connection.send_media(chunk)
         sent_audio = True
     if not sent_audio:
         raise ValueError("The audio stream must contain at least one non-empty chunk.")
-    await connection.send_control(_close_stream_message())
-
-
-def _close_stream_message() -> Any:
-    from deepgram.extensions.types.sockets import ListenV2ControlMessage
-
-    return ListenV2ControlMessage(type="CloseStream")
+    await connection.send_close_stream()
 
 
 def _connect_params(config: StreamingSpeechToTextConfig) -> dict[str, Any]:
@@ -122,11 +115,21 @@ def _connect_params(config: StreamingSpeechToTextConfig) -> dict[str, Any]:
 
 
 def _normalize_event(message: V2SocketClientResponse) -> events.Event:
-    payload = message.model_dump()
-    match message.type:
+    if isinstance(message, bytes):
+        raise ValueError("Unsupported Deepgram STT binary message.")
+    # The SDK hands out message types it does not know as plain dictionaries.
+    payload = message if isinstance(message, dict) else message.model_dump()
+    message_type = payload.get("type")
+    match message_type:
         case "Connected":
             return events.Connected(request_id=payload["request_id"])
-        case "FatalError":
+        case "Warning":
+            return deepgram_events.StreamWarning(
+                request_id=payload["request_id"],
+                code=payload["code"],
+                description=payload["description"],
+            )
+        case "Error":
             raise SpeechToTextError(
                 payload["description"],
                 provider="deepgram",
@@ -142,4 +145,4 @@ def _normalize_event(message: V2SocketClientResponse) -> events.Event:
             del payload["type"]
             return turn_event.model_validate(payload)
         case _:
-            raise ValueError(f"Unsupported Deepgram STT message type: {message.type}")
+            raise ValueError(f"Unsupported Deepgram STT message type: {message_type}")

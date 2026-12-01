@@ -70,6 +70,20 @@ def test_deepgram_streaming_stt_config_rejects_blank_keyterms() -> None:
         StreamingSpeechToTextConfig(keyterms=[""])
 
 
+def test_deepgram_streaming_stt_config_rejects_blank_language_hints() -> None:
+    with pytest.raises(ValueError, match="must not contain blank values"):
+        StreamingSpeechToTextConfig(model="flux-general-multi", language_hints=[" "])
+
+
+@pytest.mark.parametrize("model", ["flux-general-en", None])
+def test_deepgram_streaming_stt_config_rejects_hints_for_the_english_model(
+    model: str | None,
+) -> None:
+    options = {} if model is None else {"model": model}
+    with pytest.raises(ValueError, match="not supported by flux-general-en"):
+        StreamingSpeechToTextConfig(language_hints=["de"], **options)
+
+
 def test_deepgram_streaming_stt_config_rejects_out_of_range_thresholds() -> None:
     with pytest.raises(ValueError):
         StreamingSpeechToTextConfig(eot_threshold=0.95)

@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from typing import TYPE_CHECKING, Any, Self, Unpack
 
+from pydantic import BaseModel
+
 from vocalbin import ports
 from vocalbin._handles import OptionsHandle
 from vocalbin._tasks import stop_task
@@ -135,19 +137,27 @@ class TextToSpeech(
 
                         if isinstance(message, bytes):
                             yield message
-                        elif message.type == "Warning":
-                            raise TextToSpeechError(
-                                message.warn_msg,
-                                provider="deepgram",
-                                error_code=message.warn_code,
-                            )
-                        elif message.type == "Flushed" and lease.pending_flushes:
-                            lease.pending_flushes -= 1
+                        else:
+                            _acknowledge(lease, message)
 
                         receiver = asyncio.ensure_future(anext(responses))
                 finally:
                     await stop_task(receiver)
                     await stop_task(sender)
+
+
+def _acknowledge(lease: _Lease, message: BaseModel | dict[str, Any]) -> None:
+    # The SDK hands out message types it does not know as plain dictionaries.
+    payload = message if isinstance(message, dict) else message.model_dump()
+    match payload.get("type"):
+        case "Warning":
+            raise TextToSpeechError(
+                payload["description"],
+                provider="deepgram",
+                error_code=payload["code"],
+            )
+        case "Flushed" if lease.pending_flushes:
+            lease.pending_flushes -= 1
 
 
 async def _send_text(
@@ -159,7 +169,7 @@ async def _send_text(
         if isinstance(chunk, Flush):
             # Flushes are rate limited, so one without new text is not sent.
             if unflushed_text:
-                await lease.flush(_flush_message())
+                await lease.flush()
                 unflushed_text = False
             continue
         if not chunk:
@@ -167,13 +177,13 @@ async def _send_text(
         await lease.connection.send_text(_text_message(chunk))
         unflushed_text = True
         if flush_on == "chunk" or (flush_on == "first_chunk" and not sent_text):
-            await lease.flush(_flush_message())
+            await lease.flush()
             unflushed_text = False
         sent_text = True
     if not sent_text:
         raise ValueError("The text stream must contain at least one non-empty chunk.")
     if unflushed_text:
-        await lease.flush(_flush_message())
+        await lease.flush()
 
 
 async def _single_chunk(text: str) -> AsyncIterator[str]:
@@ -191,15 +201,9 @@ def _streaming_config(config: TextToSpeechConfig) -> TextToSpeechConfig:
 
 
 def _text_message(text: str) -> Any:
-    from deepgram.extensions.types.sockets import SpeakV1TextMessage
+    from deepgram.speak.v1.types import SpeakV1Text
 
-    return SpeakV1TextMessage(type="Speak", text=text)
-
-
-def _flush_message() -> Any:
-    from deepgram.extensions.types.sockets import SpeakV1ControlMessage
-
-    return SpeakV1ControlMessage(type="Flush")
+    return SpeakV1Text(text=text)
 
 
 def _require_valid_text(text: str) -> str:

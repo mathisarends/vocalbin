@@ -1,5 +1,4 @@
 import asyncio
-import builtins
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,13 +18,13 @@ from vocalbin.deepgram import (
     Transcript,
 )
 from vocalbin.deepgram import events as deepgram_events
-from vocalbin.deepgram.stt import streaming as deepgram_streaming
 
 
 class Word(BaseModel):
     word: str
     confidence: float
-    start: float = 0.0
+    start: float | None = None
+    end: float | None = None
 
 
 class ConnectedMessage(BaseModel):
@@ -45,10 +44,20 @@ class TurnInfoMessage(BaseModel):
     transcript: str = ""
     words: list[Word] = []
     end_of_turn_confidence: float = 0.5
+    languages: list[str] | None = None
+    languages_hinted: list[str] | None = None
 
 
 class FatalErrorMessage(BaseModel):
-    type: str = "FatalError"
+    type: str = "Error"
+    sequence_id: int = 0
+    code: str
+    description: str
+
+
+class WarningMessage(BaseModel):
+    type: str = "Warning"
+    request_id: str
     sequence_id: int = 0
     code: str
     description: str
@@ -61,7 +70,7 @@ class FakeConnection:
         self.messages = messages
         self.send_error = send_error
         self.audio: list[bytes] = []
-        self.controls: list[Any] = []
+        self.controls: list[str] = []
         self.closed = False
 
     async def send_media(self, chunk: bytes) -> None:
@@ -69,8 +78,8 @@ class FakeConnection:
             raise self.send_error
         self.audio.append(chunk)
 
-    async def send_control(self, message: Any) -> None:
-        self.controls.append(message)
+    async def send_close_stream(self) -> None:
+        self.controls.append("CloseStream")
 
     async def __aiter__(self) -> AsyncIterator[Any]:
         for message in self.messages:
@@ -157,13 +166,6 @@ async def audio_stream(*chunks: bytes) -> AsyncIterator[bytes]:
 
 async def collect(stream: AsyncIterator[Any]) -> list[Any]:
     return [item async for item in stream]
-
-
-@pytest.fixture(autouse=True)
-def close_stream_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        deepgram_streaming, "_close_stream_message", lambda: {"type": "CloseStream"}
-    )
 
 
 async def test_deepgram_stt_transcribes_bytes_with_defaults() -> None:
@@ -295,7 +297,7 @@ async def test_deepgram_streaming_stt_yields_normalized_turn_events() -> None:
     ]
     assert received[-1].words == [deepgram_events.Word(word="Hi", confidence=0.9)]
     assert connection.audio == [b"one", b"two"]
-    assert connection.controls == [{"type": "CloseStream"}]
+    assert connection.controls == ["CloseStream"]
     assert connection.closed
     assert client.v2.calls == [
         {"model": "flux-general-en", "encoding": "linear16", "sample_rate": "16000"}
@@ -379,6 +381,70 @@ async def test_deepgram_streaming_stt_rejects_unknown_messages() -> None:
         await collect(service.listen(audio_stream(b"audio")))
 
 
+@pytest.mark.parametrize("message", [{"type": "NewMessage"}, {}, b"binary"])
+async def test_deepgram_streaming_stt_rejects_untyped_messages(message: Any) -> None:
+    connection = FakeConnection([message])
+    service = make_streaming_stt(FakeStreamingClient(connection))
+
+    with pytest.raises(ValueError, match="Unsupported Deepgram STT"):
+        await collect(service.listen(audio_stream(b"audio")))
+
+    assert connection.closed
+
+
+async def test_deepgram_streaming_stt_continues_after_warnings() -> None:
+    connection = FakeConnection(
+        [
+            WarningMessage(request_id="id", code="SLOW", description="Audio is late"),
+            TurnInfoMessage(request_id="id", event="EndOfTurn", transcript="Hi"),
+        ]
+    )
+    service = make_streaming_stt(FakeStreamingClient(connection))
+
+    warning, turn = await collect(service.listen(audio_stream(b"audio")))
+
+    assert warning == deepgram_events.StreamWarning(
+        request_id="id", code="SLOW", description="Audio is late"
+    )
+    assert isinstance(turn, events.TurnEnd)
+
+
+async def test_deepgram_streaming_stt_sends_language_hints() -> None:
+    client = FakeStreamingClient(FakeConnection([]))
+    service = make_streaming_stt(
+        client, model="flux-general-multi", language_hints=["de", "en"]
+    )
+
+    await collect(service.listen(audio_stream(b"audio")))
+    await collect(service.listen(audio_stream(b"audio"), language_hints=None))
+
+    assert client.v2.calls[0]["language_hint"] == ["de", "en"]
+    assert "language_hint" not in client.v2.calls[1]
+
+
+async def test_deepgram_streaming_stt_reports_languages_and_word_timings() -> None:
+    connection = FakeConnection(
+        [
+            TurnInfoMessage(
+                request_id="id",
+                event="EndOfTurn",
+                words=[Word(word="Moin", confidence=0.9, start=0.2, end=0.5)],
+                languages=["de"],
+                languages_hinted=["de", "en"],
+            )
+        ]
+    )
+    service = make_streaming_stt(FakeStreamingClient(connection))
+
+    (turn,) = await collect(service.listen(audio_stream(b"audio")))
+
+    assert turn.words == [
+        deepgram_events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)
+    ]
+    assert turn.languages == ["de"]
+    assert turn.languages_hinted == ["de", "en"]
+
+
 async def test_deepgram_streaming_stt_rejects_unknown_turn_events() -> None:
     connection = FakeConnection([TurnInfoMessage(request_id="id", event="Shrug")])
     service = make_streaming_stt(FakeStreamingClient(connection))
@@ -448,22 +514,6 @@ async def test_deepgram_streaming_stt_consumer_can_stop_early() -> None:
     await stream.aclose()
 
     assert connection.closed
-
-
-def test_deepgram_streaming_stt_close_stream_message_uses_official_sdk(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.undo()
-    original_import = builtins.__import__
-
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "deepgram.extensions.types.sockets":
-            return SimpleNamespace(ListenV2ControlMessage=lambda *, type: type)
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
-    assert deepgram_streaming._close_stream_message() == "CloseStream"
 
 
 async def test_deepgram_stt_flat_parameters_keep_the_default_model() -> None:

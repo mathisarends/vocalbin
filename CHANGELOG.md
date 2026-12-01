@@ -40,6 +40,8 @@ It is a breaking change; the table below maps the old calls to the new ones.
   `TranslatorBuilder` and the positional config are removed.
 - Credentials are read from the process environment only. A `.env` file in the
   working directory is no longer loaded implicitly.
+- Deepgram requires `deepgram-sdk>=7.18,<8`. SDK clients passed as `sdk_client=`
+  must come from that version.
 - ElevenLabs accepts any model ID and output format string.
 - Injected SDK objects are passed as `sdk_client=` (ElevenLabs: `http_client=`,
   an `httpx2.AsyncClient`).
@@ -72,6 +74,9 @@ It is a breaking change; the table below maps the old calls to the new ones.
   of generated audio.
 - `SpeechStream.read()` collects a stream into one `Audio`, and
   `SpeechStream.cancel()` stops it from any task.
+- Deepgram Flux accepts `language_hints` with `flux-general-multi`, and its turn
+  events report `languages`, `languages_hinted` and per-word `start` and `end`.
+- Non-fatal Flux warnings arrive as `deepgram.events.StreamWarning`.
 - `Connectable` is implemented by Piper to load the voice model ahead of the
   first request.
 
