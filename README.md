@@ -3,7 +3,7 @@
 ![vocalbin — typed, async voice APIs](static/banner.png)
 
 `vocalbin` is a small, typed, asynchronous wrapper around OpenAI, Cartesia,
-Deepgram, and Piper speech APIs. It validates known model capabilities up front,
+Deepgram, ElevenLabs, and Piper speech APIs. It validates known model capabilities up front,
 forwards future model IDs as strings, normalizes responses without discarding
 useful data, and stays independent of application-specific settings or domain
 code.
@@ -17,6 +17,7 @@ code.
 - [Cartesia realtime speech to text](#cartesia-realtime-speech-to-text)
 - [Deepgram speech to text](#deepgram-speech-to-text)
 - [Deepgram text to speech](#deepgram-text-to-speech)
+- [ElevenLabs speech](#elevenlabs-speech)
 - [Piper text to speech](#piper-text-to-speech)
 - [Realtime transcription](#realtime-transcription)
 - [Realtime translation](#realtime-translation)
@@ -352,6 +353,33 @@ async with TextToSpeech(flush_on="first_chunk") as tts:
 Vocalbin waits when that budget is exhausted across streams on one service. Feed
 phrases rather than individual LLM tokens, especially with `flush_on="chunk"`.
 Frequent flushes can affect speech naturalness.
+
+## ElevenLabs speech
+
+Set `ELEVENLABS_API_KEY` in your environment or `.env`. The base installation
+includes the adapter. Choose a voice ID available to your ElevenLabs account.
+
+```python
+from vocalbin.elevenlabs import SpeechToText, TextToSpeech, TextToSpeechConfig
+
+
+async def round_trip(voice_id: str) -> str:
+    config = TextToSpeechConfig(voice_id=voice_id)
+    async with TextToSpeech(config=config) as tts:
+        speech = await tts.generate("Hello from vocalbin")
+    async with SpeechToText() as stt:
+        result = await stt.transcribe(speech.audio, filename="speech.mp3")
+    return result.text
+```
+
+Use `async for chunk in tts.stream(text)` to consume audio as it arrives.
+Both TTS methods accept a per-call `config`. Audio defaults to MP3 at 44.1 kHz
+and 128 kbps. Scribe v2 accepts encoded audio bytes and returns the transcript
+on `result.text` and the full JSON response on `result.raw`. To supply your own
+`httpx.AsyncClient`, configure its `xi-api-key` header and pass it as `client=`.
+
+Run the [round-trip example](examples/elevenlabs/round_trip.py) with
+`uv run python examples/elevenlabs/round_trip.py`.
 
 ## Piper text to speech
 
