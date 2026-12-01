@@ -1,51 +1,65 @@
 # First-audio latency
 
-Use `stream()` when text is already available and `stream_incremental()` when a
-supported provider should receive text as it arrives. Forward audio chunks as soon
-as they arrive instead of collecting them in a `bytes` object.
+Use `stream()` and forward audio chunks as soon as they arrive instead of
+collecting them in a `bytes` object. Pass a complete text when it is already
+available; Cartesia and Deepgram also take an async iterable of text chunks, so
+the provider receives text as it is produced.
 
 ## Reuse a prepared connection
 
-Cartesia and Deepgram TTS implement `vocalbin.Connectable`. Create one service per
-application/session, call `connect()` before the first turn, and close it during
-shutdown. Connecting opens the socket without generating speech.
+Create one client per application and close it during shutdown. Handles share
+the client's connections, so creating them per request costs nothing.
+
+Cartesia, Deepgram TTS and Piper implement `vocalbin.Connectable`. Call
+`connect()` before the first turn; it prepares the provider without generating
+speech.
 
 ```python
-from contextlib import aclosing
+from vocalbin.deepgram import Client
 
-from vocalbin.deepgram import TextToSpeech
-
-async with TextToSpeech(flush_on="first_chunk") as tts:
+async with Client() as client:
+    tts = client.tts(flush_on="first_chunk")
     await tts.connect()
-    async with aclosing(tts.stream_incremental(phrase_stream)) as audio:
-        async for chunk in audio:
+    async with tts.stream(phrase_stream) as speech:
+        async for chunk in speech:
             await send_to_player(chunk)
 ```
 
-Deepgram reuses the socket after `connect()`, serializes streams on that socket,
-and reconnects if model, encoding or sample rate changes. Cancellation, an error,
-or closing a stream early discards its socket. The next request reconnects;
-requests that fail after sending text are not automatically replayed. Without
-`connect()`, the existing connection-per-stream behavior is preserved.
+Deepgram fixes voice and audio format per socket and carries one request at a
+time. After `tts.connect()`, streams with exactly that handle's options reuse
+one socket and are serialized on it. Streams with other options open and close
+their own socket, as every stream does without `connect()`; connect a second
+handle to keep another voice warm. Cancellation, an error, or leaving a stream
+early discards its socket. The next request reconnects; requests that fail
+after sending text are not automatically replayed.
 
-Cartesia supports multiple contexts on one connection. `connect()` prepares the
-same socket later streams use. Its `max_buffer_delay_ms` option controls the text
-buffer. Start comparisons at `0` for complete phrases or try a small buffer for
-incoming tokens, and compare naturalness as well as latency.
+Cartesia supports multiple contexts on one connection. `client.connect()`
+prepares the socket all later streams share, and leaving a stream early cancels
+its generation on the server. The `max_buffer_delay_ms` option controls the
+text buffer. Start comparisons at `0` for complete phrases or try a small
+buffer for incoming tokens, and compare naturalness as well as latency.
 
-For OpenAI, reuse the same `TextToSpeech`/injected SDK client and choose
+For OpenAI, reuse the same client and choose
 `response_format=TextToSpeechFormat.PCM` when the consumer accepts raw PCM. The
 wrapper passes HTTP response chunks through without waiting for the complete
-response. For Piper, load and retain the voice/service before handling requests;
-model loading is separate from synthesis latency.
+response. For Piper, `connect()` loads the voice model in a worker thread;
+without it the first synthesis pays for loading.
+
+## Stop as soon as the audio is no longer needed
+
+A stream that is left through `async with`, or cancelled with
+`speech.cancel()` from another task, ends its request immediately. Use this for
+barge-in: stopping playback without ending the stream keeps the provider
+generating, and on Deepgram's reused socket it delays the next turn.
 
 ## Choose when Deepgram flushes
 
-`flush_on="end"` retains the existing behavior. `"first_chunk"` flushes the first
-non-empty input chunk immediately, then flushes the rest at EOF. `"chunk"` flushes
-every non-empty input chunk. A single-chunk request sends only one flush in every
-mode. Set the policy on the constructor or override it on either stream method.
-The policy is a local control and can be combined with `config=`.
+`flush_on="end"` synthesizes once all text has arrived. `"first_chunk"` flushes
+the first non-empty input chunk immediately, then flushes the rest at EOF.
+`"chunk"` flushes every non-empty input chunk. A single-chunk request sends only
+one flush in every mode. Set the policy on the handle or override it per
+`stream()` call. `session()` ignores it and synthesizes exactly where `flush()`
+is called.
 
 An earlier flush does not guarantee lower TTFA: complete phrases can already
 trigger audio before EOF. In the [first live measurements](benchmarks/2026-10-29-ttfa.md),
@@ -54,7 +68,7 @@ policies with your actual input instead of assuming the early-flush mode wins.
 
 Feed complete phrases to the early-flush modes. Sending one token at a time can
 hurt prosody and exhaust [Deepgram's 20-flush/60-second budget](https://developers.deepgram.com/docs/tts-ws-flush).
-The limiter is shared by all streams on one service, including reconnects, and
+The limiter is shared by all streams of one client, including reconnects, and
 waits before sending a flush when that budget is exhausted. Every acknowledgement
 is drained before the connection is reused.
 
@@ -62,7 +76,8 @@ is drained before the connection is reused.
 
 The repository tool reports JSON and makes real, billable requests for the
 selected remote provider. It does not play or save audio. Use the same text,
-voice/model, encoding, machine and network for comparisons.
+voice/model, encoding, machine and network for comparisons. The script loads a
+local `.env` for credentials.
 
 ```console
 uv run --extra deepgram python scripts/benchmark_tts.py --provider deepgram --runs 10
@@ -71,10 +86,11 @@ uv run python scripts/benchmark_tts.py --provider openai --runs 10
 uv run --extra piper python scripts/benchmark_tts.py --provider piper --model-path voices/en.onnx --runs 10
 ```
 
-`--mode cold` creates a new service for each sample. `--mode warm` retains one
-service, preconnects where supported, and drains `--warmup` requests before taking
-samples. `--mode both` is the default. These labels describe client/connection
-lifecycle; they cannot force a remote model into a cold or warm server state.
+`--mode cold` creates a new client for each sample. `--mode warm` retains one
+client, calls `connect()` where supported, and drains `--warmup` requests before
+taking samples. `--mode both` is the default. These labels describe
+client/connection lifecycle; they cannot force a remote model into a cold or
+warm server state. For Piper, a cold sample includes loading the voice model.
 
 Deepgram runs are automatically spaced outside the measured requests, using the
 expected flush count, to avoid exhausting its rolling flush budget during normal
@@ -100,8 +116,9 @@ Measurements:
 - `text_to_first_audio_ms`: first audio minus first input availability.
 - `total_ms` and `audio_bytes`: full stream consumption, with no playback or file
   writes in the measured loop.
-- `setup_ms`: client creation/model loading, reported separately from TTFA.
-- `connect_ms`: explicit preparation for warm WebSocket runs, outside TTFA.
+- `setup_ms`: client creation, reported separately from TTFA.
+- `connect_ms`: explicit preparation for warm runs (socket setup or model
+  loading), outside TTFA.
 
 The summary reports the median and nearest-rank p95 of `first_audio_ms`. Ten runs
 are a quick check; use more samples for a useful p95. Empty responses and failed
