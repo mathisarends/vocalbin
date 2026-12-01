@@ -1,11 +1,11 @@
-from .client import TextToSpeech, TextToSpeechError
+from .client import TextToSpeech
 from .models import (
     AudioContainer,
     AudioEncoding,
     FlushMode,
     TextToSpeechConfig,
     TextToSpeechModel,
-    TextToSpeechResponse,
+    TextToSpeechOptions,
 )
 
 __all__ = [
@@ -14,7 +14,6 @@ __all__ = [
     "FlushMode",
     "TextToSpeech",
     "TextToSpeechConfig",
-    "TextToSpeechError",
     "TextToSpeechModel",
-    "TextToSpeechResponse",
+    "TextToSpeechOptions",
 ]

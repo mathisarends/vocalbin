@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Any, Literal, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -9,6 +9,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+from vocalbin.audio import AudioFormat, Container, Encoding
 
 type FlushMode = Literal["end", "first_chunk", "chunk"]
 
@@ -99,25 +101,45 @@ _DEFAULT_SAMPLE_RATES = {
     AudioEncoding.FLAC: 48000,
 }
 
-CONTENT_TYPES = {
-    AudioEncoding.LINEAR16: "audio/pcm",
-    AudioEncoding.MULAW: "audio/basic",
-    AudioEncoding.ALAW: "audio/alaw",
-    AudioEncoding.MP3: "audio/mpeg",
-    AudioEncoding.OPUS: "audio/ogg",
-    AudioEncoding.FLAC: "audio/flac",
-    AudioEncoding.AAC: "audio/aac",
+# Deepgram does not accept a sample rate for these codecs and documents these.
+_FIXED_SAMPLE_RATES = {
+    AudioEncoding.MP3: 22050,
+    AudioEncoding.AAC: 22050,
+    AudioEncoding.OPUS: 48000,
+}
+
+_ENCODINGS = {
+    AudioEncoding.LINEAR16: Encoding.PCM_S16LE,
+    AudioEncoding.MULAW: Encoding.MULAW,
+    AudioEncoding.ALAW: Encoding.ALAW,
+    AudioEncoding.MP3: Encoding.MP3,
+    AudioEncoding.OPUS: Encoding.OPUS,
+    AudioEncoding.FLAC: Encoding.FLAC,
+    AudioEncoding.AAC: Encoding.AAC,
 }
 
 
+class TextToSpeechOptions(TypedDict, total=False):
+    model: TextToSpeechModel | str
+    encoding: AudioEncoding
+    container: AudioContainer | None
+    sample_rate: int | None
+    bit_rate: int | None
+    flush_on: FlushMode
+
+
 class TextToSpeechConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: TextToSpeechModel | str = TextToSpeechModel.AURA_2_THALIA_EN
     encoding: AudioEncoding = AudioEncoding.LINEAR16
     container: AudioContainer | None = None
     sample_rate: int | None = Field(default=None, gt=0, validate_default=True)
     bit_rate: int | None = Field(default=None, gt=0)
+    # Decides when stream() asks Deepgram to synthesize text chunks: once at the
+    # end, also after the first chunk, or after every chunk. Flushes are limited
+    # to 20 per minute, so "chunk" suits sentence-sized chunks only.
+    flush_on: FlushMode = "end"
 
     @field_validator("sample_rate")
     @classmethod
@@ -173,38 +195,33 @@ class TextToSpeechConfig(BaseModel):
         return self
 
     @property
-    def effective_container(self) -> AudioContainer | None:
-        if self.container is not None:
-            return self.container
-        if self.encoding in _WAV_ENCODINGS:
-            return AudioContainer.WAV
-        if self.encoding == AudioEncoding.OPUS:
-            return AudioContainer.OGG
-        return None
+    def audio_format(self) -> AudioFormat:
+        """The audio generate() returns, including the container Deepgram adds."""
+        container: Container | None = None
+        if self.container is None:
+            if self.encoding in _WAV_ENCODINGS:
+                container = Container.WAV
+            elif self.encoding == AudioEncoding.OPUS:
+                container = Container.OGG
+        elif self.container != AudioContainer.NONE:
+            container = Container(self.container)
+        return AudioFormat(
+            _ENCODINGS[self.encoding],
+            self.sample_rate or _FIXED_SAMPLE_RATES.get(self.encoding),
+            container=container,
+        )
 
     @property
-    def effective_sample_rate(self) -> int | None:
-        if self.sample_rate is not None:
-            return self.sample_rate
-        return {
-            AudioEncoding.MP3: 22050,
-            AudioEncoding.AAC: 22050,
-            AudioEncoding.OPUS: 48000,
-        }.get(self.encoding)
+    def stream_format(self) -> AudioFormat:
+        """The headerless audio stream() and session() yield."""
+        return AudioFormat(_ENCODINGS[self.encoding], self.sample_rate)
 
-    @property
-    def content_type(self) -> str:
-        if self.effective_container == AudioContainer.WAV:
-            return "audio/wav"
-        if self.effective_container == AudioContainer.OGG:
-            return "audio/ogg"
-        return CONTENT_TYPES[AudioEncoding(self.encoding)]
+    def request_params(self) -> dict[str, Any]:
+        return self.model_dump(exclude={"flush_on"}, exclude_none=True, mode="json")
 
-
-class TextToSpeechResponse(BaseModel):
-    audio: bytes
-    model: TextToSpeechModel | str
-    encoding: AudioEncoding
-    container: AudioContainer | None
-    sample_rate: int | None
-    content_type: str
+    def socket_params(self) -> dict[str, str]:
+        # Deepgram sends every websocket option as a query string parameter.
+        params = self.model_dump(
+            include={"model", "encoding", "sample_rate"}, exclude_none=True, mode="json"
+        )
+        return {key: str(value) for key, value in params.items()}

@@ -14,38 +14,31 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from vocalbin.deepgram import AudioContainer, TextToSpeech, TextToSpeechModel
+from vocalbin.deepgram import Client, TextToSpeech, TextToSpeechModel
 
 load_dotenv()
 
 OUTPUT_DIR = Path(__file__).parent.parent / "output"
 
 
-async def generate() -> None:
-    async with TextToSpeech() as tts:
-        response = await tts.generate(
-            "Hallo aus vocalbin mit Deepgram Aura 2!",
-            model=TextToSpeechModel.AURA_2_THALIA_EN,
-            container=AudioContainer.WAV,
-        )
+async def generate(tts: TextToSpeech) -> None:
+    audio = await tts.generate("Hallo aus vocalbin mit Deepgram Aura 2!")
 
-    _save(response.audio, "deepgram_generate.wav")
-    print(f"generate: {len(response.audio)} bytes, {response.content_type}")
+    _save(audio.data, "deepgram_generate.wav")
+    print(f"generate: {len(audio.data)} bytes, {audio.content_type}")
 
 
-async def stream() -> None:
-    audio = bytearray()
-    async with TextToSpeech() as tts:
-        async for chunk in tts.stream(
-            "Dieser vollständige Text wird als Audiostream übertragen."
-        ):
-            audio.extend(chunk)
+async def stream(tts: TextToSpeech) -> None:
+    async with tts.stream(
+        "Dieser vollständige Text wird als Audiostream übertragen."
+    ) as speech:
+        audio = await speech.read()
 
-    _save(audio, "deepgram_stream.pcm")
-    print(f"stream: {len(audio)} bytes")
+    _save(audio.data, "deepgram_stream.pcm")
+    print(f"stream: {len(audio.data)} bytes, {speech.format}")
 
 
-async def stream_incremental() -> None:
+async def stream_text_chunks(tts: TextToSpeech) -> None:
     async def text_chunks() -> AsyncIterator[str]:
         for chunk in (
             "Dieser Text wird ",
@@ -55,15 +48,32 @@ async def stream_incremental() -> None:
             yield chunk
 
     audio = bytearray()
-    async with TextToSpeech() as tts:
-        async for chunk in tts.stream_incremental(
-            text_chunks(),
-            model=TextToSpeechModel.AURA_2_ORION_EN,
-        ):
+    # "first_chunk" starts speaking before the rest of the text has arrived.
+    async with tts.stream(
+        text_chunks(),
+        model=TextToSpeechModel.AURA_2_ORION_EN,
+        flush_on="first_chunk",
+    ) as speech:
+        async for chunk in speech:
             audio.extend(chunk)
 
-    _save(audio, "deepgram_stream_incremental.pcm")
-    print(f"stream_incremental: {len(audio)} bytes")
+    _save(audio, "deepgram_stream_text_chunks.pcm")
+    print(f"stream text chunks: {len(audio)} bytes")
+
+
+async def session(tts: TextToSpeech) -> None:
+    """A session decides itself when the text sent so far is synthesized."""
+    audio = bytearray()
+    async with tts.session() as speech:
+        await speech.send("Der erste Satz wird sofort gesprochen. ")
+        await speech.flush()
+        await speech.send("Der zweite folgt danach.")
+        await speech.finish()
+        async for chunk in speech:
+            audio.extend(chunk)
+
+    _save(audio, "deepgram_session.pcm")
+    print(f"session: {len(audio)} bytes")
 
 
 def _save(audio: bytes | bytearray, name: str) -> None:
@@ -72,9 +82,14 @@ def _save(audio: bytes | bytearray, name: str) -> None:
 
 
 async def main() -> None:
-    await generate()
-    await stream()
-    await stream_incremental()
+    async with Client() as client:
+        tts = client.tts(model=TextToSpeechModel.AURA_2_THALIA_EN)
+        await generate(tts)
+        # Keeps one socket open for the streams that use the handle's options.
+        await tts.connect()
+        await stream(tts)
+        await stream_text_chunks(tts)
+        await session(tts)
 
 
 if __name__ == "__main__":

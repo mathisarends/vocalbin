@@ -3,22 +3,25 @@ from .models import (
     SpeechToTextConfig,
     SpeechToTextEncoding,
     SpeechToTextModel,
-    SpeechToTextResponse,
+    SpeechToTextOptions,
     StreamingSpeechToTextConfig,
     StreamingSpeechToTextEncoding,
     StreamingSpeechToTextModel,
+    StreamingSpeechToTextOptions,
+    Transcript,
 )
-from .streaming import SpeechToTextError, StreamingSpeechToText
+from .streaming import StreamingSpeechToText
 
 __all__ = [
     "SpeechToText",
     "SpeechToTextConfig",
     "SpeechToTextEncoding",
-    "SpeechToTextError",
     "SpeechToTextModel",
-    "SpeechToTextResponse",
+    "SpeechToTextOptions",
     "StreamingSpeechToText",
     "StreamingSpeechToTextConfig",
     "StreamingSpeechToTextEncoding",
     "StreamingSpeechToTextModel",
+    "StreamingSpeechToTextOptions",
+    "Transcript",
 ]

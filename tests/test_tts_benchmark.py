@@ -20,21 +20,15 @@ class FakeService(AsyncClosable, Connectable):
     async def aclose(self) -> None:
         self.closed = True
 
-    async def stream(self, text: str) -> AsyncGenerator[bytes]:
+    async def stream(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
         self.streams += 1
         try:
-            yield b""
-            yield text.encode()
-        finally:
-            self.stream_closed = True
-
-    async def stream_incremental(
-        self, text: AsyncIterable[str]
-    ) -> AsyncGenerator[bytes]:
-        self.streams += 1
-        try:
-            async for chunk in text:
-                yield chunk.encode()
+            if isinstance(text, str):
+                yield b""
+                yield text.encode()
+            else:
+                async for chunk in text:
+                    yield chunk.encode()
         finally:
             self.stream_closed = True
 
@@ -218,9 +212,8 @@ def test_benchmark_builds_the_selected_provider_with_streaming_settings(
 
 async def test_benchmark_produces_text_while_connection_setup_is_waiting() -> None:
     class ConnectingService(FakeService):
-        async def stream_incremental(
-            self, text: AsyncIterable[str]
-        ) -> AsyncGenerator[bytes]:
+        async def stream(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+            assert not isinstance(text, str)
             await asyncio.sleep(0.02)
             async for chunk in text:
                 yield chunk.encode()

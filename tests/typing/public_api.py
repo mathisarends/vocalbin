@@ -1,5 +1,4 @@
 from collections.abc import AsyncIterable, AsyncIterator
-from contextlib import aclosing
 from typing import assert_type
 
 import vocalbin
@@ -19,11 +18,6 @@ from vocalbin import (
     events,
     openai,
     piper,
-)
-from vocalbin._legacy import (
-    IncrementalTextToSpeech,
-    StreamingSpeechToText,
-    StreamingTextToSpeech,
 )
 from vocalbin.openai import realtime
 
@@ -47,7 +41,7 @@ async def speech_calls(
         await session.finish()
         async for chunk in session:
             assert_type(chunk, bytes)
-    assert_type(await deepgram_stt.transcribe(b"audio"), deepgram.SpeechToTextResponse)
+    assert_type(await deepgram_stt.transcribe(b"audio"), deepgram.Transcript)
     assert_type(await openai_tts.generate("Hallo", instructions=None), Audio)
     assert_type(openai_tts.with_options(speed=1.1), openai.TextToSpeech)
     async with openai_tts.stream("Hallo", voice="cedar") as speech:
@@ -139,28 +133,27 @@ def deepgram_preconnect(tts: deepgram.TextToSpeech) -> Connectable:
     return tts
 
 
-async def deepgram_flush_calls(
-    tts: deepgram.TextToSpeech, text: AsyncIterable[str]
+async def deepgram_client_calls(
+    client: deepgram.Client, text: AsyncIterable[str], audio: AsyncIterable[bytes]
 ) -> None:
+    tts = client.tts(flush_on="chunk")
+    assert_type(tts, deepgram.TextToSpeech)
+    assert_type(tts.with_options(model="aura-2-luna-en"), deepgram.TextToSpeech)
     mode: deepgram.FlushMode = "first_chunk"
-    async for chunk in tts.stream_incremental(text, flush_on=mode):
+    async for chunk in tts.stream(text, flush_on=mode):
         assert_type(chunk, bytes)
-    async for chunk in tts.stream(
-        "Hello", config=deepgram.TextToSpeechConfig(), flush_on="end"
-    ):
-        assert_type(chunk, bytes)
-
-
-async def close_port_streams(
-    tts: StreamingTextToSpeech[object, bytes],
-    incremental: IncrementalTextToSpeech[object, bytes],
-    stt: StreamingSpeechToText[object, str],
-    text: AsyncIterable[str],
-    audio: AsyncIterable[bytes],
-) -> None:
-    async with (
-        aclosing(tts.stream("hello")),
-        aclosing(incremental.stream_incremental(text)),
-        aclosing(stt.stream(audio)),
-    ):
-        pass
+    assert_type(tts.session(sample_rate=16000), SpeechSession)
+    nova = client.stt(language="de")
+    assert_type(nova, deepgram.SpeechToText)
+    assert_type(await nova.transcribe(b"audio", smart_format=True), deepgram.Transcript)
+    flux = client.streaming_stt(eot_threshold=0.8)
+    assert_type(flux, deepgram.StreamingSpeechToText)
+    assert_type(flux.listen(audio, keyterms=["vocalbin"]), Stream[events.Event])
+    incremental: vocalbin.IncrementalTextToSpeech = tts
+    batch: SpeechToText = nova
+    streaming: vocalbin.StreamingSpeechToText = flux
+    closable: AsyncClosable = client
+    assert_type(incremental, vocalbin.IncrementalTextToSpeech)
+    assert_type(batch, SpeechToText)
+    assert_type(streaming, vocalbin.StreamingSpeechToText)
+    assert_type(closable, AsyncClosable)

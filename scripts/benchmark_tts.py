@@ -85,10 +85,13 @@ def create_service(options: Options) -> Service:
             ),
         )
     if options.provider == "deepgram":
-        from vocalbin.deepgram import TextToSpeech as DeepgramTTS
+        from vocalbin import deepgram
 
-        deepgram = DeepgramTTS(flush_on=options.flush_on, **kwargs)
-        return Service(deepgram, deepgram)
+        deepgram_client = deepgram.Client()
+        return Service(
+            deepgram_client,
+            deepgram_client.tts(flush_on=options.flush_on, **kwargs),
+        )
     from vocalbin.piper import TextToSpeech as PiperTTS
 
     piper = PiperTTS(model_path=options.model_path)
@@ -121,11 +124,7 @@ async def measure(tts: Any, options: Options) -> Sample:
 
     producer = asyncio.create_task(produce_text()) if options.text_chunks else None
     try:
-        stream = (
-            getattr(tts, "stream_incremental", tts.stream)(text())
-            if options.text_chunks
-            else tts.stream(options.text)
-        )
+        stream = tts.stream(text() if options.text_chunks else options.text)
         async with asyncio.timeout(options.timeout_seconds):
             async with aclosing(stream):
                 async for chunk in stream:
