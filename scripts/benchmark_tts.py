@@ -71,16 +71,19 @@ def create_service(options: Options) -> Service:
             client.tts(response_format=openai.TextToSpeechFormat.PCM, **kwargs),
         )
     if options.provider == "cartesia":
-        from vocalbin.cartesia import RawOutputFormat
-        from vocalbin.cartesia import TextToSpeech as CartesiaTTS
+        from vocalbin import cartesia
 
-        cartesia = CartesiaTTS(
-            voice_id=options.voice,
-            output_format=RawOutputFormat(),
-            max_buffer_delay_ms=options.buffer_delay_ms,
-            **kwargs,
+        if options.voice is not None:
+            kwargs["voice_id"] = options.voice
+        cartesia_client = cartesia.Client()
+        return Service(
+            cartesia_client,
+            cartesia_client.tts(
+                output_format=cartesia.RawOutputFormat(),
+                max_buffer_delay_ms=options.buffer_delay_ms,
+                **kwargs,
+            ),
         )
-        return Service(cartesia, cartesia)
     if options.provider == "deepgram":
         from vocalbin.deepgram import TextToSpeech as DeepgramTTS
 

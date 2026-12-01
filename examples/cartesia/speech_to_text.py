@@ -4,7 +4,8 @@ from collections.abc import AsyncIterator
 
 from dotenv import load_dotenv
 
-from vocalbin.cartesia import RawOutputFormat, SpeechToText, TextToSpeech, events
+from vocalbin import events
+from vocalbin.cartesia import Client, RawOutputFormat
 
 load_dotenv()
 
@@ -19,22 +20,24 @@ async def paced_audio(audio: bytes) -> AsyncIterator[bytes]:
 
 
 async def main() -> None:
-    voice_id = os.environ["CARTESIA_VOICE_ID"]
-    async with TextToSpeech() as text_to_speech:
-        response = await text_to_speech.generate(
-            "Hello from Sonic 3.5. Ink 2 will transcribe this audio in real time.",
-            voice_id=voice_id,
+    async with Client() as client:
+        tts = client.tts(
+            voice_id=os.environ["CARTESIA_VOICE_ID"],
             language="en",
             output_format=RawOutputFormat(sample_rate=SAMPLE_RATE),
         )
+        speech = await tts.generate(
+            "Hello from Sonic 3.5. Ink 2 will transcribe this audio in real time."
+        )
 
-    async with SpeechToText() as speech_to_text:
-        async for event in speech_to_text.stream(paced_audio(response.audio)):
-            match event:
-                case events.TurnUpdate(transcript=transcript):
-                    print(f"update: {transcript}")
-                case events.TurnEnd(transcript=transcript):
-                    print(f"final: {transcript}")
+        stt = client.stt(sample_rate=SAMPLE_RATE)
+        async with stt.listen(paced_audio(speech.data)) as turns:
+            async for event in turns:
+                match event:
+                    case events.TurnUpdate(transcript=transcript):
+                        print(f"update: {transcript}")
+                    case events.TurnEnd(transcript=transcript):
+                        print(f"final: {transcript}")
 
 
 if __name__ == "__main__":

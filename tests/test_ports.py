@@ -2,7 +2,7 @@ import inspect
 
 import pytest
 
-from vocalbin import _legacy, cartesia, deepgram, piper, ports
+from vocalbin import _legacy, deepgram, piper, ports
 from vocalbin.openai import realtime
 
 
@@ -36,11 +36,9 @@ def test_unmigrated_providers_still_implement_the_legacy_ports() -> None:
         _legacy.IncrementalTextToSpeech,
     ):
         assert inspect.isabstract(port)
-    assert issubclass(cartesia.TextToSpeech, _legacy.IncrementalTextToSpeech)
-    assert issubclass(cartesia.SpeechToText, _legacy.StreamingSpeechToText)
     assert issubclass(deepgram.TextToSpeech, _legacy.IncrementalTextToSpeech)
     assert issubclass(piper.TextToSpeech, _legacy.StreamingTextToSpeech)
-    for service in (cartesia.TextToSpeech, deepgram.TextToSpeech):
+    for service in (deepgram.TextToSpeech,):
         assert issubclass(service, ports.Connectable)
         assert issubclass(service, ports.AsyncClosable)
 

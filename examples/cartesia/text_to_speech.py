@@ -15,41 +15,33 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from vocalbin.cartesia import TextToSpeech, WavOutputFormat
+from vocalbin.cartesia import Client, TextToSpeech, WavOutputFormat
 
 load_dotenv()
 
 OUTPUT_DIR = Path(__file__).parent.parent / "output"
 
 
-async def generate(voice_id: str) -> None:
-    async with TextToSpeech() as tts:
-        response = await tts.generate(
-            "Hallo aus vocalbin mit Cartesia!",
-            voice_id=voice_id,
-            language="de",
-            output_format=WavOutputFormat(),
-        )
+async def generate(tts: TextToSpeech) -> None:
+    audio = await tts.generate(
+        "Hallo aus vocalbin mit Cartesia!", output_format=WavOutputFormat()
+    )
 
-    _save(response.audio, "cartesia_generate.wav")
-    print(f"generate: {len(response.audio)} bytes, {response.content_type}")
+    _save(audio.data, "cartesia_generate.wav")
+    print(f"generate: {len(audio.data)} bytes, {audio.format}")
 
 
-async def stream(voice_id: str) -> None:
-    audio = bytearray()
-    async with TextToSpeech() as tts:
-        async for chunk in tts.stream(
-            "Dieser vollständige Text wird als Audiostream übertragen.",
-            voice_id=voice_id,
-            language="de",
-        ):
-            audio.extend(chunk)
+async def stream(tts: TextToSpeech) -> None:
+    async with tts.stream(
+        "Dieser vollständige Text wird als Audiostream übertragen."
+    ) as speech:
+        audio = await speech.read()
 
-    _save(audio, "cartesia_stream.pcm")
-    print(f"stream: {len(audio)} bytes")
+    _save(audio.data, "cartesia_stream.pcm")
+    print(f"stream: {len(audio.data)} bytes, {speech.format}")
 
 
-async def stream_incremental(voice_id: str) -> None:
+async def stream_text_chunks(tts: TextToSpeech) -> None:
     async def text_chunks() -> AsyncIterator[str]:
         for chunk in (
             "Dieser Text wird ",
@@ -59,17 +51,27 @@ async def stream_incremental(voice_id: str) -> None:
             yield chunk
 
     audio = bytearray()
-    async with TextToSpeech() as tts:
-        async for chunk in tts.stream_incremental(
-            text_chunks(),
-            voice_id=voice_id,
-            language="de",
-            speed=0.9,
-        ):
+    async with tts.stream(text_chunks(), speed=0.9) as speech:
+        async for chunk in speech:
             audio.extend(chunk)
 
-    _save(audio, "cartesia_stream_incremental.pcm")
-    print(f"stream_incremental: {len(audio)} bytes")
+    _save(audio, "cartesia_stream_text_chunks.pcm")
+    print(f"stream text chunks: {len(audio)} bytes")
+
+
+async def session(tts: TextToSpeech) -> None:
+    """A session decides itself when the text sent so far is synthesized."""
+    audio = bytearray()
+    async with tts.session() as speech:
+        await speech.send("Der erste Satz wird sofort gesprochen. ")
+        await speech.flush()
+        await speech.send("Der zweite folgt danach.")
+        await speech.finish()
+        async for chunk in speech:
+            audio.extend(chunk)
+
+    _save(audio, "cartesia_session.pcm")
+    print(f"session: {len(audio)} bytes")
 
 
 def _save(audio: bytes | bytearray, name: str) -> None:
@@ -78,10 +80,12 @@ def _save(audio: bytes | bytearray, name: str) -> None:
 
 
 async def main() -> None:
-    voice_id = os.environ["CARTESIA_VOICE_ID"]
-    await generate(voice_id)
-    await stream(voice_id)
-    await stream_incremental(voice_id)
+    async with Client() as client:
+        tts = client.tts(voice_id=os.environ["CARTESIA_VOICE_ID"], language="de")
+        await generate(tts)
+        await stream(tts)
+        await stream_text_chunks(tts)
+        await session(tts)
 
 
 if __name__ == "__main__":

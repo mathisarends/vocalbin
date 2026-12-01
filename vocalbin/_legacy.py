@@ -54,15 +54,6 @@ class IncrementalTextToSpeech[ConfigT, EventT](StreamingTextToSpeech[ConfigT, Ev
     ) -> AsyncGenerator[EventT]: ...
 
 
-def resolve_config[ConfigT](
-    config: ConfigT | None, default_config: ConfigT | None
-) -> ConfigT:
-    resolved = config if config is not None else default_config
-    if resolved is None:
-        raise ValueError("Provide configuration at construction time or per call.")
-    return resolved
-
-
 def merge_config[ConfigT: BaseModel](
     default_config: ConfigT | None,
     config_type: type[ConfigT],

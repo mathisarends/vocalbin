@@ -1,10 +1,15 @@
-from .client import SpeechToText, SpeechToTextError
-from .models import SpeechToTextConfig, SpeechToTextEncoding, SpeechToTextModel
+from .client import SpeechToText
+from .models import (
+    SpeechToTextConfig,
+    SpeechToTextEncoding,
+    SpeechToTextModel,
+    SpeechToTextOptions,
+)
 
 __all__ = [
     "SpeechToText",
     "SpeechToTextConfig",
     "SpeechToTextEncoding",
-    "SpeechToTextError",
     "SpeechToTextModel",
+    "SpeechToTextOptions",
 ]

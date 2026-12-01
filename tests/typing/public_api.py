@@ -2,17 +2,21 @@ from collections.abc import AsyncIterable, AsyncIterator
 from contextlib import aclosing
 from typing import assert_type
 
+import vocalbin
 from vocalbin import (
     AsyncClosable,
     Audio,
     AudioFormat,
     Connectable,
+    SpeechSession,
     SpeechStream,
     SpeechToText,
+    Stream,
     TextToSpeech,
     Transcript,
     cartesia,
     deepgram,
+    events,
     openai,
     piper,
 )
@@ -31,13 +35,18 @@ async def speech_calls(
     piper_tts: piper.TextToSpeech,
     text: AsyncIterable[str],
 ) -> None:
-    assert_type(
-        await cartesia_tts.generate("Hallo", speed=1.1), cartesia.TextToSpeechResponse
-    )
+    assert_type(await cartesia_tts.generate("Hallo", speed=1.1), Audio)
     async for chunk in cartesia_tts.stream("Hallo", speed=1.1):
         assert_type(chunk, bytes)
-    async for chunk in cartesia_tts.stream_incremental(text, speed=1.1):
+    async for chunk in cartesia_tts.stream(text, speed=1.1):
         assert_type(chunk, bytes)
+    async with cartesia_tts.session(speed=1.1) as session:
+        assert_type(session, SpeechSession)
+        await session.send("Hallo")
+        await session.flush()
+        await session.finish()
+        async for chunk in session:
+            assert_type(chunk, bytes)
     assert_type(await deepgram_stt.transcribe(b"audio"), deepgram.SpeechToTextResponse)
     assert_type(await openai_tts.generate("Hallo", instructions=None), Audio)
     assert_type(openai_tts.with_options(speed=1.1), openai.TextToSpeech)
@@ -76,22 +85,37 @@ def realtime_calls(transcriber: realtime.Transcriber) -> None:
 
 
 async def capability_calls(
-    tts: IncrementalTextToSpeech[cartesia.TextToSpeechConfig, bytes],
+    tts: vocalbin.IncrementalTextToSpeech,
+    stt: vocalbin.StreamingSpeechToText,
     owned: AsyncClosable,
     text: AsyncIterable[str],
+    audio: AsyncIterable[bytes],
 ) -> None:
-    async for chunk in tts.stream_incremental(text):
+    async for chunk in tts.stream(text):
         assert_type(chunk, bytes)
+    assert_type(tts.session(), SpeechSession)
+    async with stt.listen(audio) as turns:
+        assert_type(turns, Stream[events.Event])
+        async for event in turns:
+            assert_type(event, events.Event)
     async with owned:
         await owned.aclose()
 
 
-def provider_capabilities(tts: cartesia.TextToSpeech) -> None:
-    incremental: IncrementalTextToSpeech[cartesia.TextToSpeechConfig, bytes] = tts
-    closable: AsyncClosable = tts
-    assert_type(
-        incremental, IncrementalTextToSpeech[cartesia.TextToSpeechConfig, bytes]
-    )
+async def cartesia_client_calls(
+    client: cartesia.Client, audio: AsyncIterable[bytes]
+) -> None:
+    tts = client.tts(voice_id=cartesia.Voice.SKYLAR_FRIENDLY_GUIDE, speed=1.1)
+    assert_type(tts, cartesia.TextToSpeech)
+    assert_type(tts.with_options(language="de"), cartesia.TextToSpeech)
+    stt = client.stt(sample_rate=16000)
+    assert_type(stt, cartesia.SpeechToText)
+    assert_type(stt.listen(audio, keyterms=["vocalbin"]), Stream[events.Event])
+    incremental: vocalbin.IncrementalTextToSpeech = tts
+    streaming: vocalbin.StreamingSpeechToText = stt
+    closable: AsyncClosable = client
+    assert_type(incremental, vocalbin.IncrementalTextToSpeech)
+    assert_type(streaming, vocalbin.StreamingSpeechToText)
     assert_type(closable, AsyncClosable)
 
 
@@ -105,8 +129,10 @@ async def preconnect(tts: Connectable) -> None:
     await tts.connect()
 
 
-def cartesia_preconnect(tts: cartesia.TextToSpeech) -> Connectable:
-    return tts
+def cartesia_preconnect(
+    tts: cartesia.TextToSpeech, client: cartesia.Client
+) -> tuple[Connectable, Connectable]:
+    return tts, client
 
 
 def deepgram_preconnect(tts: deepgram.TextToSpeech) -> Connectable:

@@ -3,7 +3,6 @@ from pydantic import ValidationError
 
 from vocalbin.cartesia import (
     AudioEncoding,
-    GenerationConfig,
     Mp3OutputFormat,
     RawOutputFormat,
     TextToSpeechConfig,
@@ -15,9 +14,9 @@ from vocalbin.cartesia import (
 def test_cartesia_config_defaults_and_serialization() -> None:
     config = TextToSpeechConfig(voice_id="voice-id")
 
-    assert config.model_dump(exclude_none=True, mode="json", by_alias=True) == {
+    assert config.request_params() == {
         "model_id": "sonic-3.5",
-        "voice_id": "voice-id",
+        "voice": {"mode": "id", "id": "voice-id"},
         "output_format": {
             "container": "raw",
             "encoding": "pcm_s16le",
@@ -31,7 +30,7 @@ def test_cartesia_config_accepts_generated_voice() -> None:
     config = TextToSpeechConfig(voice_id=voice)
 
     assert config.voice_id == voice
-    assert config.model_dump(mode="json")["voice_id"] == voice.value
+    assert config.request_params()["voice"] == {"mode": "id", "id": voice.value}
 
 
 def test_cartesia_config_forwards_unknown_model_ids() -> None:
@@ -41,7 +40,7 @@ def test_cartesia_config_forwards_unknown_model_ids() -> None:
     )
 
     assert config.model == "sonic-future"
-    assert config.model_dump(mode="json", by_alias=True)["model_id"] == "sonic-future"
+    assert config.request_params()["model_id"] == "sonic-future"
 
 
 def test_cartesia_config_serializes_optional_parameters() -> None:
@@ -52,13 +51,17 @@ def test_cartesia_config_serializes_optional_parameters() -> None:
             sample_rate=48000,
         ),
         language=" DE ",
-        generation_config=GenerationConfig(emotion="happy", speed=1.2, volume=0.8),
+        emotion="happy",
+        speed=1.2,
+        volume=0.8,
         pronunciation_dict_id="dictionary-id",
+        max_buffer_delay_ms=50,
+        timeout=3,
     )
 
     assert config.language == "de"
-    assert config.model_dump(exclude_none=True, mode="json", by_alias=True) == {
-        "voice_id": "voice-id",
+    assert config.request_params() == {
+        "voice": {"mode": "id", "id": "voice-id"},
         "model_id": "sonic-3.5",
         "output_format": {
             "container": "wav",
@@ -81,9 +84,9 @@ def test_cartesia_output_formats_have_typed_defaults() -> None:
     assert Mp3OutputFormat().bit_rate == 128000
 
 
-def test_cartesia_generation_config_rejects_blank_emotion() -> None:
+def test_cartesia_config_rejects_blank_emotion() -> None:
     with pytest.raises(ValidationError, match="emotion must not be blank"):
-        GenerationConfig(emotion="  ")
+        TextToSpeechConfig(voice_id="voice-id", emotion="  ")
 
 
 @pytest.mark.parametrize("field", ["voice_id", "pronunciation_dict_id"])
@@ -105,18 +108,19 @@ def test_cartesia_optional_values_accept_none() -> None:
         voice_id="voice-id",
         language=None,
         pronunciation_dict_id=None,
+        emotion=None,
     )
-    generation = GenerationConfig(emotion=None)
 
     assert config.language is None
-    assert generation.model_dump(exclude_none=True, mode="json") == {}
+    assert "generation_config" not in config.request_params()
 
 
 @pytest.mark.parametrize(
     "values",
     [
-        {"generation_config": {"speed": 0.59}},
-        {"generation_config": {"volume": 2.01}},
+        {"speed": 0.59},
+        {"volume": 2.01},
+        {"generation_config": {"speed": 1.0}},
         {"max_buffer_delay_ms": -1},
         {"timeout": 0},
         {"unknown": True},
@@ -142,3 +146,10 @@ def test_cartesia_output_format_is_discriminated_and_validated() -> None:
     assert isinstance(config.output_format, Mp3OutputFormat)
     with pytest.raises(ValidationError):
         RawOutputFormat(sample_rate=12345)
+
+
+def test_cartesia_config_is_immutable() -> None:
+    config = TextToSpeechConfig(voice_id="voice-id")
+
+    with pytest.raises(ValidationError, match="frozen"):
+        config.speed = 1.2  # type: ignore[misc]

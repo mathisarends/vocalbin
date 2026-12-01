@@ -7,12 +7,8 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from vocalbin.cartesia import (
-    RawOutputFormat,
-    SpeechToText,
-    TextToSpeech,
-    events,
-)
+from vocalbin import events
+from vocalbin.cartesia import Client, RawOutputFormat
 
 load_dotenv()
 
@@ -71,31 +67,28 @@ async def microphone_audio(logger: logging.Logger) -> AsyncIterator[bytes]:
         logger.info("Microphone stopped")
 
 
-async def transcribe_turn(logger: logging.Logger) -> str:
+async def transcribe_turn(client: Client, logger: logging.Logger) -> str:
     transcript = ""
-    async with SpeechToText() as speech_to_text:
-        event_stream = speech_to_text.stream(microphone_audio(logger))
-        try:
-            async for event in event_stream:
-                match event:
-                    case events.Connected():
-                        logger.info("STT connected")
-                    case events.TurnStart():
-                        logger.info("Speech detected")
-                    case events.TurnUpdate(transcript=text):
-                        transcript = text
-                        logger.info("STT partial: %r", text)
-                    case events.TurnEagerEnd(transcript=text):
-                        transcript = text
-                        logger.info("STT eager end: %r", text)
-                    case events.TurnResume():
-                        logger.info("Speech resumed")
-                    case events.TurnEnd(transcript=text):
-                        transcript = text
-                        logger.info("STT finished: %r", text)
-                        break
-        finally:
-            await event_stream.aclose()
+    stt = client.stt(sample_rate=SAMPLE_RATE)
+    async with stt.listen(microphone_audio(logger)) as turns:
+        async for event in turns:
+            match event:
+                case events.Connected():
+                    logger.info("STT connected")
+                case events.TurnStart():
+                    logger.info("Speech detected")
+                case events.TurnUpdate(transcript=text):
+                    transcript = text
+                    logger.info("STT partial: %r", text)
+                case events.TurnEagerEnd(transcript=text):
+                    transcript = text
+                    logger.info("STT eager end: %r", text)
+                case events.TurnResume():
+                    logger.info("Speech resumed")
+                case events.TurnEnd(transcript=text):
+                    transcript = text
+                    logger.info("STT finished: %r", text)
+                    break
 
     if not transcript.strip():
         raise RuntimeError("Cartesia finished the turn without a transcript")
@@ -119,7 +112,7 @@ async def mock_llm(transcript: str, logger: logging.Logger) -> AsyncIterator[str
 
 
 async def speak_response(
-    transcript: str, voice_id: str, logger: logging.Logger
+    client: Client, transcript: str, voice_id: str, logger: logging.Logger
 ) -> None:
     try:
         import sounddevice
@@ -128,10 +121,16 @@ async def speak_response(
             "This example requires sounddevice. Run it with the 'audio' extra."
         ) from exc
 
-    output_format = RawOutputFormat(sample_rate=SAMPLE_RATE)
+    tts = client.tts(
+        voice_id=voice_id,
+        language="en",
+        output_format=RawOutputFormat(sample_rate=SAMPLE_RATE),
+    )
+    speech = tts.stream(mock_llm(transcript, logger))
+    # The stream describes its own audio, so the player needs no second constant.
     output: Any = sounddevice.RawOutputStream(
-        samplerate=SAMPLE_RATE,
-        channels=1,
+        samplerate=speech.format.sample_rate,
+        channels=speech.format.channels,
         dtype="int16",
     )
     first_audio = True
@@ -139,13 +138,8 @@ async def speak_response(
     logger.info("TTS started")
     output.start()
     try:
-        async with TextToSpeech() as text_to_speech:
-            async for audio in text_to_speech.stream_incremental(
-                mock_llm(transcript, logger),
-                voice_id=voice_id,
-                language="en",
-                output_format=output_format,
-            ):
+        async with speech:
+            async for audio in speech:
                 if first_audio:
                     logger.info("TTS first audio received")
                     first_audio = False
@@ -163,8 +157,10 @@ async def main() -> None:
     voice_id = os.environ["CARTESIA_VOICE_ID"]
 
     logger.info("Round trip started")
-    transcript = await transcribe_turn(logger)
-    await speak_response(transcript, voice_id, logger)
+    async with Client() as client:
+        await client.connect()
+        transcript = await transcribe_turn(client, logger)
+        await speak_response(client, transcript, voice_id, logger)
     logger.info("Round trip finished")
 
 

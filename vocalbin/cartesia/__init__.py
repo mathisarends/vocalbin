@@ -1,34 +1,32 @@
-from . import events
+from .client import Client
 from .credentials import Credentials
 from .generated import Voice
 from .stt import (
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextEncoding,
-    SpeechToTextError,
     SpeechToTextModel,
+    SpeechToTextOptions,
 )
 from .tts import (
     AudioEncoding,
     BitRate,
-    GenerationConfig,
     Mp3OutputFormat,
     OutputFormat,
     RawOutputFormat,
     SampleRate,
     TextToSpeech,
     TextToSpeechConfig,
-    TextToSpeechError,
     TextToSpeechModel,
-    TextToSpeechResponse,
+    TextToSpeechOptions,
     WavOutputFormat,
 )
 
 __all__ = [
     "AudioEncoding",
     "BitRate",
+    "Client",
     "Credentials",
-    "GenerationConfig",
     "Mp3OutputFormat",
     "OutputFormat",
     "RawOutputFormat",
@@ -36,14 +34,12 @@ __all__ = [
     "SpeechToText",
     "SpeechToTextConfig",
     "SpeechToTextEncoding",
-    "SpeechToTextError",
     "SpeechToTextModel",
+    "SpeechToTextOptions",
     "TextToSpeech",
     "TextToSpeechConfig",
-    "TextToSpeechError",
     "TextToSpeechModel",
-    "TextToSpeechResponse",
+    "TextToSpeechOptions",
     "Voice",
     "WavOutputFormat",
-    "events",
 ]
