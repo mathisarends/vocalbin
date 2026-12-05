@@ -11,6 +11,7 @@ See the [changelog](../CHANGELOG.md) for upgrade steps and earlier releases.
 | Speak, transcribe, set options and handle errors | [Clients, handles and results](guides/handles.md) |
 | Play audio as it arrives, and stop it | [Streaming](guides/streaming.md) |
 | Write code that works with any provider | [Ports and shared clients](guides/ports.md) |
+| Switch to a Deepgram Flux voice | [Migrate to Flux TTS](guides/migrate-to-flux-tts.md) |
 | Speak while an LLM writes, follow turns, allow interruptions | [Live conversations](guides/conversations.md) |
 | Transcribe or translate live with OpenAI | [OpenAI realtime](guides/realtime.md) |
 | Get the first audio out sooner, and measure it | [Latency](guides/latency.md) |
@@ -24,7 +25,7 @@ Models, formats and behavior that belong to one provider:
 | --- | --- | --- | --- |
 | [OpenAI](providers/openai.md) | GPT-4o mini TTS, TTS-1 | GPT-4o Transcribe, Whisper | [Realtime sessions](guides/realtime.md) |
 | [Cartesia](providers/cartesia.md) | Sonic, from text or text chunks | | Ink 2 |
-| [Deepgram](providers/deepgram.md) | Aura 2, from text or text chunks | Nova | Flux |
+| [Deepgram](providers/deepgram.md) | Aura and Flux TTS, from text or text chunks | Nova | Flux |
 | [ElevenLabs](providers/elevenlabs.md) | Any model of the account | Scribe | |
 | [Piper](providers/piper.md) | Local voice models | | |
 
