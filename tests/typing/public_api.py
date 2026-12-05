@@ -98,6 +98,11 @@ async def capability_calls(
     async for chunk in tts.stream(text):
         assert_type(chunk, bytes)
     assert_type(tts.session(), SpeechSession)
+    flux = tts.as_provider(deepgram.TextToSpeech)
+    assert_type(flux, deepgram.TextToSpeech)
+    assert_type(
+        flux.session(speed=1.1, expressivity=1, normalize_volume=False), SpeechSession
+    )
     async with stt.listen(audio) as turns:
         assert_type(turns, Stream[events.Event])
         async for event in turns:

@@ -28,8 +28,25 @@ async def announce(tts: TextToSpeech, text: str) -> bytes:
     return (await tts.generate(text)).data
 ```
 
-Provider-specific options stay on the handle, which is created where the provider
-is chosen. The port carries only what all providers share.
+When a caller receives a TTS port and needs a provider option, pass the
+provider's handle class to `as_provider()`. It returns the same handle with
+the concrete type, so editors and type checkers know its keyword arguments.
+Passing a different provider's class raises `TypeError` before synthesis.
+
+```python
+from vocalbin import IncrementalTextToSpeech, deepgram
+
+
+def lively_voice(tts: IncrementalTextToSpeech) -> IncrementalTextToSpeech:
+    flux = tts.as_provider(deepgram.TextToSpeech)
+    return flux.with_options(
+        model="flux-haley-en", speed=1.1, expressivity=1, normalize_volume=True
+    )
+```
+
+`with_options()` creates a derived handle. To override settings for a single
+turn on a Flux handle, use its typed `stream(text, expressivity=1)` or
+`session(expressivity=1)` method.
 
 ## Bring your own SDK object
 

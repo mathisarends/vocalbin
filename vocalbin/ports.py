@@ -32,6 +32,16 @@ class AsyncClosable(ABC):
 
 
 class TextToSpeech(ABC):
+    def as_provider[HandleT: TextToSpeech](self, handle_type: type[HandleT]) -> HandleT:
+        """Access this handle's provider API. A different provider raises TypeError."""
+        if isinstance(self, handle_type):
+            return self
+        actual = type(self)
+        raise TypeError(
+            f"Expected {handle_type.__module__}.{handle_type.__qualname__}, "
+            f"got {actual.__module__}.{actual.__qualname__}"
+        )
+
     @abstractmethod
     async def generate(self, text: str) -> Audio: ...
 
