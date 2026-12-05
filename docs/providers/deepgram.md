@@ -1,7 +1,7 @@
 # Deepgram
 
 Install `vocalbin[deepgram]`. Reads `DEEPGRAM_API_KEY`. The client offers three
-handles: `tts()` for Aura 2, `stt()` for complete recordings with Nova, and
+handles: `tts()` for Aura and Flux TTS, `stt()` for complete recordings with Nova, and
 `streaming_stt()` for live conversations with Flux.
 
 ## Speech to text
@@ -97,20 +97,31 @@ async def speak(client: Client) -> None:
 `linear16`, `mulaw` or `alaw`; compressed encodings are rejected before
 connecting.
 
+Select a [Flux TTS voice](https://developers.deepgram.com/docs/flux-tts/voices)
+with `client.tts(model="flux-haley-en")`. Model strings beginning with `flux-`
+use Speak v2. Flux supports `speed` (0.5–1.5 in 0.05 steps), `expressivity`
+(beta, integers from −2 to 2), and `normalize_volume` (on by default). For
+`linear16` audio, Flux also supports `sample_rate=44100`.
+
 Deepgram fixes voice and audio format per socket and carries one request at a
 time. Without `connect()`, every stream opens and closes its own socket. After
 `tts.connect()`, streams with exactly that handle's options reuse one socket
 and run one after another; other options still use their own socket. Connect a
 second handle (`tts.with_options(...)`) to keep a second voice warm. An error,
 a cancellation or an early exit discards the socket so the next request starts
-cleanly.
+cleanly. For an unfinished Flux stream, vocalbin sends `Interrupt` before
+closing. Playback position belongs to the audio player, so this interrupt
+omits the playback offset.
 
 ### Flushing
 
-For text chunks, `flush_on` decides when Deepgram starts synthesizing:
+For text chunks, `flush_on` decides when vocalbin sends a flush:
 `"end"` (default) once at the end, `"first_chunk"` additionally right after the
 first chunk, `"chunk"` after every chunk. `session()` ignores `flush_on` and
 synthesizes exactly where you call `flush()`.
+
+Flux can produce audio before a flush. Each flush ends a Flux turn, and the
+stream yields all of that turn's audio before it counts the turn as complete.
 
 ```python
 tts = client.tts(flush_on="first_chunk")
@@ -119,8 +130,8 @@ async with tts.stream(phrase_stream) as speech:
         await send_to_player(chunk)
 ```
 
-[Deepgram limits flushes to 20 per 60 seconds](https://developers.deepgram.com/docs/tts-ws-flush).
-vocalbin waits when that budget is exhausted, across all streams of one
+[Deepgram limits Aura flushes to 20 per 60 seconds](https://developers.deepgram.com/docs/tts-ws-flush).
+vocalbin waits when that budget is exhausted, across all Aura streams of one
 client. Feed phrases rather than individual LLM tokens, especially with
 `flush_on="chunk"`; frequent flushes can affect speech naturalness.
 

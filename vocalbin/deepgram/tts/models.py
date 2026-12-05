@@ -126,6 +126,9 @@ class TextToSpeechOptions(TypedDict, total=False):
     sample_rate: int | None
     bit_rate: int | None
     flush_on: FlushMode
+    speed: float | None
+    expressivity: int | None
+    normalize_volume: bool | None
 
 
 class TextToSpeechConfig(BaseModel):
@@ -136,10 +139,10 @@ class TextToSpeechConfig(BaseModel):
     container: AudioContainer | None = None
     sample_rate: int | None = Field(default=None, gt=0, validate_default=True)
     bit_rate: int | None = Field(default=None, gt=0)
-    # Decides when stream() asks Deepgram to synthesize text chunks: once at the
-    # end, also after the first chunk, or after every chunk. Flushes are limited
-    # to 20 per minute, so "chunk" suits sentence-sized chunks only.
     flush_on: FlushMode = "end"
+    speed: float | None = Field(default=None, ge=0.5, le=1.5, multiple_of=0.05)
+    expressivity: int | None = Field(default=None, ge=-2, le=2)
+    normalize_volume: bool | None = None
 
     @field_validator("sample_rate")
     @classmethod
@@ -172,6 +175,8 @@ class TextToSpeechConfig(BaseModel):
             raise ValueError("encoding opus requires container ogg")
         if self.sample_rate is not None:
             rates = _SAMPLE_RATES.get(self.encoding, set())
+            if self.is_flux and self.encoding == AudioEncoding.LINEAR16:
+                rates = rates | {44100}
             if self.sample_rate not in rates:
                 raise ValueError(
                     f"sample_rate is not supported by encoding {self.encoding}"
@@ -193,6 +198,21 @@ class TextToSpeechConfig(BaseModel):
             ):
                 raise ValueError("aac bit_rate must be between 4000 and 192000")
         return self
+
+    @model_validator(mode="after")
+    def flux_options_require_flux_model(self) -> Self:
+        if not self.is_flux and any(
+            value is not None
+            for value in (self.speed, self.expressivity, self.normalize_volume)
+        ):
+            raise ValueError(
+                "speed, expressivity and normalize_volume require Flux TTS"
+            )
+        return self
+
+    @property
+    def is_flux(self) -> bool:
+        return self.model.startswith("flux-")
 
     @property
     def audio_format(self) -> AudioFormat:
@@ -219,9 +239,21 @@ class TextToSpeechConfig(BaseModel):
     def request_params(self) -> dict[str, Any]:
         return self.model_dump(exclude={"flush_on"}, exclude_none=True, mode="json")
 
-    def socket_params(self) -> dict[str, str]:
-        # Deepgram sends every websocket option as a query string parameter.
+    def socket_params(self) -> dict[str, Any]:
         params = self.model_dump(
-            include={"model", "encoding", "sample_rate"}, exclude_none=True, mode="json"
+            include={
+                "model",
+                "encoding",
+                "sample_rate",
+                "speed",
+                "expressivity",
+                "normalize_volume",
+            },
+            exclude_none=True,
+            mode="json",
         )
-        return {key: str(value) for key, value in params.items()}
+        if self.sample_rate is not None:
+            params["sample_rate"] = str(self.sample_rate)
+        if self.normalize_volume is not None:
+            params["normalize_volume"] = "true" if self.normalize_volume else "false"
+        return params

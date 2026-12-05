@@ -100,6 +100,22 @@ def test_deepgram_tts_config_defaults_to_aura_2() -> None:
     assert config.stream_format.content_type == "audio/pcm"
 
 
+def test_deepgram_aura_does_not_accept_the_flux_sample_rate() -> None:
+    with pytest.raises(ValueError, match="sample_rate is not supported"):
+        TextToSpeechConfig(sample_rate=44100)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"speed": 0.9}, {"expressivity": 0}, {"normalize_volume": False}],
+)
+def test_deepgram_flux_controls_require_a_flux_model(
+    options: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="require Flux TTS"):
+        TextToSpeechConfig(**options)
+
+
 def test_deepgram_tts_config_reports_container_content_types() -> None:
     wav = TextToSpeechConfig(container=AudioContainer.WAV)
     ogg = TextToSpeechConfig(encoding=AudioEncoding.OPUS, container=AudioContainer.OGG)
@@ -108,6 +124,7 @@ def test_deepgram_tts_config_reports_container_content_types() -> None:
     assert wav.audio_format.content_type == "audio/wav"
     assert ogg.audio_format.content_type == "audio/ogg"
     assert mp3.audio_format.content_type == "audio/mpeg"
+    assert mp3.socket_params() == {"model": "aura-2-thalia-en", "encoding": "mp3"}
 
 
 def test_deepgram_tts_config_rejects_bit_rate_for_uncompressed_audio() -> None:
