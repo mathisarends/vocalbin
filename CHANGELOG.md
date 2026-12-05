@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-05
+
+### Added
+
+- Deepgram Flux text to speech over Speak v2. Pass a voice ID such as
+  `flux-haley-en` as `model=` to use it with `generate()`, `stream()`, or
+  `session()`.
+- Flux TTS supports `speed`, `expressivity`, `normalize_volume`, and 44.1 kHz
+  `linear16` output.
+- Flux streams yield the full turn's audio before completing and send an
+  interrupt when an active stream is cancelled or exited early.
+
+### Changed
+
+- The Deepgram extra requires `deepgram-sdk>=7.19,<8`. Update separately pinned
+  SDK dependencies and injected clients to match.
+
+See the [Flux TTS migration guide](docs/guides/migrate-to-flux-tts.md) for voice
+IDs, setup, and streaming examples.
+
 ## [0.9.0] - 2026-12-01
 
 This release redesigns the public API around one shape for every provider.
@@ -153,6 +173,7 @@ It is a breaking change; the table below maps the old calls to the new ones.
 
 [Changes since v0.7.0](https://github.com/mathisarends/vocalbin/compare/v0.7.0...v0.8.0).
 
-[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.8.0

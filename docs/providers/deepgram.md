@@ -102,6 +102,8 @@ with `client.tts(model="flux-haley-en")`. Model strings beginning with `flux-`
 use Speak v2. Flux supports `speed` (0.5–1.5 in 0.05 steps), `expressivity`
 (beta, integers from −2 to 2), and `normalize_volume` (on by default). For
 `linear16` audio, Flux also supports `sample_rate=44100`.
+See the [Flux TTS migration guide](../guides/migrate-to-flux-tts.md) for upgrade
+steps and example voices.
 
 Deepgram fixes voice and audio format per socket and carries one request at a
 time. Without `connect()`, every stream opens and closes its own socket. After
@@ -146,7 +148,7 @@ over REST.
 realtime WebSocket with native turn detection. Input encodings are `linear16`,
 `mulaw`, and `alaw`.
 
-**Text to speech**: the Aura 2 voices (`aura-2-thalia-en` and the English and
-Spanish voices alongside it); encodings `linear16`, `mulaw`, `alaw`, `mp3`,
+**Text to speech** uses Aura voices such as `aura-2-thalia-en` and Flux voices
+such as `flux-haley-en`. REST encodings include `linear16`, `mulaw`, `alaw`, `mp3`,
 `opus`, `flac`, and `aac`, optionally wrapped in a `wav` or `ogg` container.
 `bit_rate` applies to the compressed encodings only.
