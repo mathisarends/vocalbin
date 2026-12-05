@@ -1581,7 +1581,7 @@ release = [
 [package.metadata]
 requires-dist = [
     { name = "cartesia", extras = ["websockets"], marker = "extra == 'cartesia'", specifier = ">=3.5.1,<4" },
-    { name = "deepgram-sdk", marker = "extra == 'deepgram'", specifier = ">=7.18,<8" },
+    { name = "deepgram-sdk", marker = "extra == 'deepgram'", specifier = ">=7.19,<8" },
     { name = "httpx", marker = "extra == 'deepgram'", specifier = ">=0.28,<1" },
     { name = "httpx2", specifier = ">=2.7.0,<3" },
     { name = "numpy", marker = "extra == 'audio'", specifier = ">=2" },
