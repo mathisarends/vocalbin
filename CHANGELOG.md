@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-08
+
 ### Added
 
 - OpenAI Realtime transcription supports `gpt-transcribe` with prompts and
@@ -9,6 +11,10 @@
   hints. OpenAI's `StreamingSpeechToText` adapter emits one turn per listen call.
 - OpenAI Realtime resamples custom mono PCM16 streams to 24 kHz when callers
   supply the source sample rate.
+
+### Changed
+
+- The `realtime` and `audio` extras support `websockets>=13,<18`.
 
 ## [0.10.0] - 2026-12-05
 
@@ -181,7 +187,8 @@ It is a breaking change; the table below maps the old calls to the new ones.
 
 [Changes since v0.7.0](https://github.com/mathisarends/vocalbin/compare/v0.7.0...v0.8.0).
 
-[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.11.0
 [0.10.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.8.0
