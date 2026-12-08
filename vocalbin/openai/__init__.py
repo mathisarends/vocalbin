@@ -6,6 +6,7 @@ from .stt import (
     SpeechToTextFormat,
     SpeechToTextModel,
     SpeechToTextOptions,
+    StreamingSpeechToText,
     TimestampGranularity,
 )
 from .tts import (
@@ -25,6 +26,7 @@ __all__ = [
     "SpeechToTextFormat",
     "SpeechToTextModel",
     "SpeechToTextOptions",
+    "StreamingSpeechToText",
     "TextToSpeech",
     "TextToSpeechConfig",
     "TextToSpeechFormat",

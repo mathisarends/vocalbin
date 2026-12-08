@@ -88,6 +88,13 @@ def realtime_calls(provider: realtime.Provider) -> None:
     assert_type(translator.options, realtime.TranslationConfig)
 
 
+def openai_streaming_stt_calls(audio: AsyncIterable[bytes]) -> None:
+    stt = openai.StreamingSpeechToText(sample_rate=16_000, language="de")
+    assert_type(stt.listen(audio, prompt="Product names"), Stream[events.Event])
+    streaming: vocalbin.StreamingSpeechToText = stt
+    assert_type(streaming, vocalbin.StreamingSpeechToText)
+
+
 async def capability_calls(
     tts: vocalbin.IncrementalTextToSpeech,
     stt: vocalbin.StreamingSpeechToText,

@@ -13,13 +13,13 @@ dependencies = [
 
 [project.optional-dependencies]
 realtime = [
-    "websockets>=13,<16",
+    "websockets>=13,<18",
 ]
 audio = [
     "numpy>=2",
     "sounddevice>=0.5.1",
     "soxr>=1.0,<2",
-    "websockets>=13,<16",
+    "websockets>=13,<18",
 ]
 cartesia = [
     "cartesia[websockets]>=3.5.1,<4",

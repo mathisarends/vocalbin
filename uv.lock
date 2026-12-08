@@ -1591,8 +1591,8 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.14.2" },
     { name = "sounddevice", marker = "extra == 'audio'", specifier = ">=0.5.1" },
     { name = "soxr", marker = "extra == 'audio'", specifier = ">=1.0,<2" },
-    { name = "websockets", marker = "extra == 'audio'", specifier = ">=13,<16" },
-    { name = "websockets", marker = "extra == 'realtime'", specifier = ">=13,<16" },
+    { name = "websockets", marker = "extra == 'audio'", specifier = ">=13,<18" },
+    { name = "websockets", marker = "extra == 'realtime'", specifier = ">=13,<18" },
 ]
 provides-extras = ["realtime", "audio", "cartesia", "piper", "deepgram"]
 

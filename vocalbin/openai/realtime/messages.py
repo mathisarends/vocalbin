@@ -21,14 +21,15 @@ from vocalbin.openai.realtime.events import (
     TranslationTranscriptDelta,
 )
 from vocalbin.openai.realtime.models import (
+    MANUAL_COMMIT_MODELS,
     PCM_SAMPLE_RATE,
     NoiseReduction,
-    SemanticVadConfig,
     TranscriptionConfig,
     TranscriptionDelay,
     TranscriptionModel,
     TranslationConfig,
     TranslationLanguage,
+    TurnDetectionConfig,
 )
 
 
@@ -76,12 +77,19 @@ class RealtimeTranscriptionSettings(RealtimeClientMessage):
         exclude_if=lambda value: value is None,
     )
     language: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    languages: tuple[str, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    prompt: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    keywords: tuple[str, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class RealtimeTranscriptionAudioInput(RealtimeClientMessage):
     format: RealtimePcmFormat
     transcription: RealtimeTranscriptionSettings
-    turn_detection: SemanticVadConfig | None = None
+    turn_detection: TurnDetectionConfig | None = None
     noise_reduction: RealtimeNoiseReductionConfig | None
 
 
@@ -142,10 +150,13 @@ class RealtimeTranscriptionSessionUpdate(RealtimeSessionUpdate):
                             model=config.model,
                             delay=(
                                 config.delay
-                                if config.model == "gpt-realtime-whisper"
+                                if config.model in MANUAL_COMMIT_MODELS
                                 else None
                             ),
                             language=config.language,
+                            languages=config.languages,
+                            prompt=config.prompt,
+                            keywords=config.keywords,
                         ),
                         turn_detection=config.turn_detection,
                         noise_reduction=RealtimeNoiseReductionConfig.from_setting(

@@ -1,14 +1,14 @@
 from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE
 
 
-class _MicrophoneResampler:
+class _PcmResampler:
     def __init__(self, sample_rate: int) -> None:
         try:
             import numpy
             import soxr
         except ImportError as exc:
             raise ImportError(
-                "Microphone resampling requires the 'audio' extra: "
+                "PCM resampling requires the 'audio' extra: "
                 "pip install 'vocalbin[audio]'"
             ) from exc
 

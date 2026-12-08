@@ -4,6 +4,7 @@ from .clients import Provider, Transcriber, Translator
 from .models import (
     NoiseReduction,
     SemanticVadConfig,
+    ServerVadConfig,
     SessionType,
     TranscriptionConfig,
     TranscriptionDelay,
@@ -13,6 +14,7 @@ from .models import (
     TranslationLanguage,
     TranslationModel,
     TranslationOptions,
+    TurnDetectionConfig,
     VadEagerness,
 )
 
@@ -22,6 +24,7 @@ __all__ = [
     "NoiseReduction",
     "Provider",
     "SemanticVadConfig",
+    "ServerVadConfig",
     "SessionType",
     "Transcriber",
     "TranscriptionConfig",
@@ -33,6 +36,7 @@ __all__ = [
     "TranslationModel",
     "TranslationOptions",
     "Translator",
+    "TurnDetectionConfig",
     "VadEagerness",
     "events",
     "ports",

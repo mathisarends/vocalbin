@@ -5,12 +5,14 @@ from pydantic import ValidationError
 
 from vocalbin.openai.realtime import (
     SemanticVadConfig,
+    ServerVadConfig,
     SessionType,
     TranscriptionConfig,
     TranslationConfig,
     TranslationLanguage,
     events,
 )
+from vocalbin.openai.realtime.messages import RealtimeTranscriptionSessionUpdate
 
 
 def test_realtime_transcription_config_defaults_and_normalizes_language() -> None:
@@ -42,21 +44,83 @@ def test_semantic_vad_config_defaults_and_validates_eagerness() -> None:
 
     assert config.type == "semantic_vad"
     assert config.eagerness == "medium"
+    assert SemanticVadConfig(eagerness="auto").eagerness == "auto"
 
     with pytest.raises(ValidationError):
-        SemanticVadConfig(eagerness="auto")
+        SemanticVadConfig(eagerness="fast")
 
 
-def test_realtime_whisper_rejects_turn_detection() -> None:
+@pytest.mark.parametrize("model", ["gpt-realtime-whisper", "gpt-live-transcribe"])
+def test_realtime_manual_commit_models_reject_turn_detection(model: str) -> None:
     with pytest.raises(ValidationError, match="does not support turn detection"):
-        TranscriptionConfig(turn_detection=SemanticVadConfig())
+        TranscriptionConfig(model=model, turn_detection=SemanticVadConfig())
 
+
+def test_realtime_gpt_transcribe_serializes_server_vad_and_prompt() -> None:
     config = TranscriptionConfig(
-        model="gpt-4o-transcribe",
-        turn_detection=SemanticVadConfig(),
+        model="gpt-transcribe",
+        language="de",
+        prompt="Spoken commands about Philips Hue.",
+        turn_detection=ServerVadConfig(
+            threshold=0.4, prefix_padding_ms=200, silence_duration_ms=900
+        ),
     )
+    message = RealtimeTranscriptionSessionUpdate.from_config(config)
+    audio = message.model_dump(mode="json")["session"]["audio"]["input"]
 
-    assert config.model == "gpt-4o-transcribe"
+    assert audio["transcription"] == {
+        "model": "gpt-transcribe",
+        "language": "de",
+        "prompt": "Spoken commands about Philips Hue.",
+    }
+    assert audio["turn_detection"] == {
+        "type": "server_vad",
+        "threshold": 0.4,
+        "prefix_padding_ms": 200,
+        "silence_duration_ms": 900,
+    }
+    with pytest.raises(ValidationError, match="threshold"):
+        ServerVadConfig(threshold=1.1)
+
+
+def test_realtime_gpt_live_transcribe_serializes_delay_and_hints() -> None:
+    config = TranscriptionConfig(
+        model="gpt-live-transcribe",
+        languages=["de", "en"],
+        prompt="A conversation about music.",
+        keywords=["Sonos", "Spotify"],
+        delay="low",
+    )
+    message = RealtimeTranscriptionSessionUpdate.from_config(config)
+    audio = message.model_dump(mode="json")["session"]["audio"]["input"]
+
+    assert audio["transcription"] == {
+        "model": "gpt-live-transcribe",
+        "languages": ["de", "en"],
+        "prompt": "A conversation about music.",
+        "keywords": ["Sonos", "Spotify"],
+        "delay": "low",
+    }
+    assert audio["turn_detection"] is None
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ({"model": "gpt-live-transcribe", "language": "de"}, "uses languages"),
+        (
+            {"model": "gpt-transcribe", "language": "de", "languages": ["de"]},
+            "either language or languages",
+        ),
+        ({"keywords": ["Sonos"]}, "does not support languages or keywords"),
+        ({"prompt": "Sonos"}, "does not support prompt"),
+    ],
+)
+def test_realtime_config_rejects_unsupported_model_hints(
+    fields: dict[str, object], error: str
+) -> None:
+    with pytest.raises(ValidationError, match=error):
+        TranscriptionConfig.model_validate(fields)
 
 
 def test_realtime_configs_reject_unknown_model_ids() -> None:
