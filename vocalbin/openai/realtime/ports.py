@@ -2,10 +2,14 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
 from vocalbin.openai.realtime.events import TranscriptionEvent, TranslationEvent
-from vocalbin.openai.realtime.models import SessionType
+from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE, SessionType
 
 
 class AudioInput(ABC):
+    @property
+    def sample_rate(self) -> int:
+        return PCM_SAMPLE_RATE
+
     @property
     @abstractmethod
     def is_active(self) -> bool: ...

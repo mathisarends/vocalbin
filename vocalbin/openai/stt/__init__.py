@@ -6,6 +6,7 @@ from .models import (
     SpeechToTextOptions,
     TimestampGranularity,
 )
+from .streaming import StreamingSpeechToText
 
 __all__ = [
     "SpeechToText",
@@ -13,5 +14,6 @@ __all__ = [
     "SpeechToTextFormat",
     "SpeechToTextModel",
     "SpeechToTextOptions",
+    "StreamingSpeechToText",
     "TimestampGranularity",
 ]

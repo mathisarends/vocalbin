@@ -18,6 +18,7 @@ from vocalbin.openai.realtime.base import (
 from vocalbin.openai.realtime.events import (
     Error,
     SessionConnected,
+    TranscriptCompleted,
     TranscriptionEvent,
     TranslationEvent,
 )
@@ -37,7 +38,7 @@ from vocalbin.openai.realtime.models import (
     TranslationConfig,
     TranslationOptions,
 )
-from vocalbin.openai.realtime.resampling import _MicrophoneResampler
+from vocalbin.openai.realtime.resampling import _PcmResampler
 
 _FINAL_COMMIT_ID = "vocalbin-final-commit"
 
@@ -155,7 +156,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         provider: ports.Provider,
         model: str,
     ) -> None:
-        self._resampler: _MicrophoneResampler | None = None
+        self._resampler: _PcmResampler | None = None
         self._audio_send_lock = asyncio.Lock()
         self._startup_task: asyncio.Task[None] | None = None
         self._stop_lock = asyncio.Lock()
@@ -213,13 +214,9 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
                     await self._connection.close()
 
     async def _start(self) -> None:
-        if (
-            isinstance(self._audio_input, MicrophoneInput)
-            and self._audio_input.sample_rate != PCM_SAMPLE_RATE
-        ):
-            self._resampler = await asyncio.to_thread(
-                _MicrophoneResampler, self._audio_input.sample_rate
-            )
+        sample_rate = self._audio_input.sample_rate
+        if sample_rate != PCM_SAMPLE_RATE:
+            self._resampler = await asyncio.to_thread(_PcmResampler, sample_rate)
         await self._connection.connect()
         await self._connection.send(self._session_update)
         await self._audio_input.start()
@@ -228,6 +225,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
     async def _stream_events(self) -> AsyncIterator[EventT]:
         if self._stop_called:
             return
+        final_event = None
         try:
             self._startup_task = asyncio.create_task(self._start())
             try:
@@ -246,14 +244,17 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
                 raise self._sender_error
             async for payload in self._connection.events():
                 event = self._parse_event(payload)
+                if self._is_final_event(event):
+                    final_event = event
+                    break
                 if event is not None:
                     yield event
-                if self._is_final_event(event):
-                    break
             if self._sender_error is not None:
                 raise self._sender_error
         finally:
             await self.stop()
+        if final_event is not None:
+            yield final_event
 
     def _parse_event(self, payload: dict[str, Any]) -> EventT | None:
         return self._spec.parse_event(payload)
@@ -307,11 +308,15 @@ class Transcriber(
         provider: ports.Provider | None = None,
         api_key: str | None = None,
         safety_identifier: str | None = None,
+        single_turn: bool = False,
         **options: Unpack[TranscriptionOptions],
     ) -> None:
         self.options = TranscriptionConfig(**options)
         resolved_provider = _resolve_provider(provider, api_key, safety_identifier)
         self._pending_transcriptions: set[str] = set()
+        self._single_turn = single_turn
+        self._turn_started = False
+        self._turn_item_id: str | None = None
         self._input_cleared = False
         self._has_pending_audio = False
         super().__init__(
@@ -346,6 +351,8 @@ class Transcriber(
             self._has_pending_audio = False
 
     def _parse_event(self, payload: dict[str, Any]) -> TranscriptionEvent | None:
+        if self._single_turn and not self._is_first_turn_event(payload):
+            return None
         match payload.get("type"):
             case "input_audio_buffer.committed":
                 self._pending_transcriptions.add(payload["item_id"])
@@ -365,7 +372,23 @@ class Transcriber(
             return None
         return event
 
+    def _is_first_turn_event(self, payload: dict[str, Any]) -> bool:
+        match payload.get("type"):
+            case "input_audio_buffer.speech_started":
+                if self._turn_started or self._turn_item_id is not None:
+                    return False
+                self._turn_started = True
+            case "input_audio_buffer.committed" if self._turn_item_id is None:
+                # Manual commits during VAD can assign a different item ID.
+                self._turn_item_id = payload["item_id"]
+        return (
+            self._turn_item_id is None
+            or payload.get("item_id", self._turn_item_id) == self._turn_item_id
+        )
+
     def _is_final_event(self, event: TranscriptionEvent | None) -> bool:
+        if self._single_turn and isinstance(event, TranscriptCompleted):
+            return True
         return (
             self._input_finished
             and self._input_cleared
@@ -373,6 +396,8 @@ class Transcriber(
         )
 
     async def _finish_input(self) -> None:
+        if self._turn_item_id is not None:
+            return
         event_id = _FINAL_COMMIT_ID if self.options.turn_detection is not None else None
         await self._commit_audio(event_id=event_id)
         # The clear acknowledgement is a barrier after the final commit. Drain

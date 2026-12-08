@@ -10,9 +10,16 @@ from vocalbin.openai.realtime.ports import AudioInput
 
 
 class AudioStreamInput(AudioInput):
-    def __init__(self, source: AsyncIterable[bytes]) -> None:
+    def __init__(
+        self, source: AsyncIterable[bytes], *, sample_rate: int = PCM_SAMPLE_RATE
+    ) -> None:
         self._source = source
+        self._sample_rate = _validate_sample_rate(sample_rate)
         self._active = False
+
+    @property
+    def sample_rate(self) -> int:
+        return self._sample_rate
 
     @property
     def is_active(self) -> bool:
@@ -40,8 +47,7 @@ class MicrophoneInput(AudioInput):
         *,
         chunk_duration_ms: float | None = None,
     ) -> None:
-        if not isinstance(sample_rate, int) or sample_rate < 1:
-            raise ValueError("sample_rate must be a positive integer")
+        sample_rate = _validate_sample_rate(sample_rate)
         if chunk_size is not None and chunk_duration_ms is not None:
             raise ValueError("Pass either chunk_size or chunk_duration_ms, not both.")
         if chunk_duration_ms is not None:
@@ -136,3 +142,9 @@ class MicrophoneInput(AudioInput):
             return bytes(data)
         finally:
             self._read_complete.set()
+
+
+def _validate_sample_rate(sample_rate: int) -> int:
+    if not isinstance(sample_rate, int) or sample_rate < 1:
+        raise ValueError("sample_rate must be a positive integer")
+    return sample_rate

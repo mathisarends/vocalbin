@@ -16,7 +16,7 @@ can depend on one of them instead of on a provider:
 | `TextToSpeech` | `generate(text)`, `stream(text)` | every TTS handle |
 | `IncrementalTextToSpeech` | `stream(text chunks)`, `session()` | Cartesia, Deepgram TTS handles |
 | `SpeechToText` | `transcribe(audio)` | OpenAI, Deepgram, ElevenLabs STT handles |
-| `StreamingSpeechToText` | `listen(audio chunks)` | Cartesia, Deepgram Flux handles |
+| `StreamingSpeechToText` | `listen(audio chunks)` | Cartesia, Deepgram Flux, OpenAI Realtime |
 | `Connectable` | `connect()` | Cartesia, Deepgram and Piper TTS handles; Cartesia and Piper clients |
 | `AsyncClosable` | `aclose()`, `async with` | every client |
 

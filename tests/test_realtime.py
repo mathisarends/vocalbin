@@ -767,6 +767,60 @@ async def test_transcriber_does_not_commit_again_when_input_ends_after_flush(
     ]
 
 
+async def test_single_turn_waits_for_server_commit_when_audio_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    end_input = asyncio.Event()
+
+    async def source() -> AsyncIterator[bytes]:
+        yield b"audio"
+        await end_input.wait()
+
+    connection = FakeConnection(
+        [
+            {"type": "input_audio_buffer.committed", "item_id": "first"},
+            {
+                "type": "input_audio_buffer.speech_stopped",
+                "item_id": "first",
+                "audio_end_ms": 400,
+            },
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "item_id": "first",
+                "transcript": "Hallo.",
+            },
+        ]
+    )
+    install_connection(monkeypatch, connection)
+    async with (
+        asyncio.timeout(5),
+        Transcriber(
+            audio_input=AudioStreamInput(source()),
+            model="gpt-transcribe",
+            turn_detection=SemanticVadConfig(),
+            provider=DummyProvider(),
+            single_turn=True,
+        ) as service,
+    ):
+        stream = service.stream()
+        assert await anext(stream) == events.SessionConnected()
+        assert await anext(stream) == events.SpeechStopped(
+            item_id="first", audio_end_ms=400
+        )
+        end_input.set()
+        assert service._sender_task is not None
+        await service._sender_task
+        assert await anext(stream) == events.TranscriptCompleted(
+            item_id="first", transcript="Hallo."
+        )
+        assert connection.closed
+
+    assert [message["type"] for message in connection.sent] == [
+        "session.update",
+        "input_audio_buffer.append",
+    ]
+
+
 async def test_transcriber_ignores_only_its_empty_final_commit_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

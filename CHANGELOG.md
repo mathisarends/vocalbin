@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- OpenAI Realtime transcription supports `gpt-transcribe` with prompts and
+  server-side turn detection, and `gpt-live-transcribe` with language and keyword
+  hints. OpenAI's `StreamingSpeechToText` adapter emits one turn per listen call.
+- OpenAI Realtime resamples custom mono PCM16 streams to 24 kHz when callers
+  supply the source sample rate.
+
 ## [0.10.0] - 2026-12-05
 
 ### Added
