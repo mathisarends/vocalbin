@@ -1,5 +1,9 @@
+import asyncio
 import sys
+import threading
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,6 +15,10 @@ from vocalbin.openai.realtime import AudioStreamInput, MicrophoneInput
 async def chunks(*values: bytes) -> AsyncIterator[bytes]:
     for value in values:
         yield value
+
+
+async def collect(stream: AsyncIterator[bytes]) -> list[bytes]:
+    return [chunk async for chunk in stream]
 
 
 async def test_audio_stream_input_obeys_lifecycle() -> None:
@@ -104,21 +112,35 @@ async def test_microphone_input_streams_and_closes_device(
     assert streams[0].started is True
     assert streams[0].stopped is True
     assert streams[0].closed is True
-    assert microphone._read() is None
 
 
-async def test_microphone_stream_stops_when_read_returns_none(
+async def test_microphone_stream_ends_when_stopped_before_the_pending_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    device = FakeRawInputStream()
+    monkeypatch.setitem(
+        sys.modules,
+        "sounddevice",
+        SimpleNamespace(RawInputStream=lambda **kwargs: device),
+    )
+    device_is_free = threading.Event()
+    reads = ThreadPoolExecutor(max_workers=1)
+    reads.submit(device_is_free.wait, 5)
+    asyncio.get_running_loop().set_default_executor(reads)
     microphone = MicrophoneInput()
-    microphone._active = True
-    microphone._stream = object()
-    monkeypatch.setattr(microphone, "_read", lambda: None)
+    await microphone.start()
 
-    assert [chunk async for chunk in microphone.stream_chunks()] == []
+    reading = asyncio.create_task(collect(microphone.stream_chunks()))
+    await asyncio.sleep(0)
+    stopping = asyncio.create_task(microphone.stop())
+    await asyncio.sleep(0)
+    device_is_free.set()
 
-    microphone._stream = None
-    assert [chunk async for chunk in microphone.stream_chunks()] == []
+    async with asyncio.timeout(10):
+        assert await reading == []
+        await stopping
+    assert device.closed is True
+    assert await collect(microphone.stream_chunks()) == []
     await microphone.stop()
 
 
@@ -150,13 +172,10 @@ async def test_microphone_duration_configures_the_actual_read_size(
     assert microphone.chunk_size == frames
     assert microphone.chunk_duration_ms == frames * 1000 / sample_rate
     await microphone.start()
-    iterator = microphone.stream_chunks()
-    try:
+    async with aclosing(microphone.stream_chunks()) as iterator:
         assert await anext(iterator) == b"pcm"
-        assert streams[0].kwargs["blocksize"] == frames
-    finally:
-        await microphone.stop()
-        await iterator.aclose()
+    await microphone.stop()
+    assert streams[0].kwargs["blocksize"] == frames
 
 
 def test_microphone_preserves_the_existing_default_and_positional_arguments() -> None:
@@ -169,18 +188,20 @@ def test_microphone_preserves_the_existing_default_and_positional_arguments() ->
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"sample_rate": 0},
-        {"sample_rate": -1},
-        {"sample_rate": 16000.5},
-        {"chunk_size": 0},
-        {"chunk_size": -1},
-        {"chunk_size": 2.5},
-        {"chunk_duration_ms": 0},
-        {"chunk_duration_ms": -1},
-        {"chunk_duration_ms": float("nan")},
-        {"chunk_duration_ms": float("inf")},
-        {"chunk_duration_ms": 0.001},
-        {"chunk_size": 480, "chunk_duration_ms": 20},
+        pytest.param({"sample_rate": 0}, id="zero-rate"),
+        pytest.param({"sample_rate": -1}, id="negative-rate"),
+        pytest.param({"sample_rate": 16000.5}, id="fractional-rate"),
+        pytest.param({"chunk_size": 0}, id="zero-size"),
+        pytest.param({"chunk_size": -1}, id="negative-size"),
+        pytest.param({"chunk_size": 2.5}, id="fractional-size"),
+        pytest.param({"chunk_duration_ms": 0}, id="zero-duration"),
+        pytest.param({"chunk_duration_ms": -1}, id="negative-duration"),
+        pytest.param({"chunk_duration_ms": float("nan")}, id="nan-duration"),
+        pytest.param({"chunk_duration_ms": float("inf")}, id="infinite-duration"),
+        pytest.param({"chunk_duration_ms": 0.001}, id="duration-below-one-sample"),
+        pytest.param(
+            {"chunk_size": 480, "chunk_duration_ms": 20}, id="size-and-duration"
+        ),
     ],
 )
 def test_microphone_rejects_invalid_or_conflicting_chunk_settings(

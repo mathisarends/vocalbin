@@ -1,7 +1,7 @@
-from . import events
-from .client import Client
-from .credentials import Credentials
-from .stt import (
+from vocalbin.deepgram import events
+from vocalbin.deepgram.client import Client
+from vocalbin.deepgram.credentials import Credentials
+from vocalbin.deepgram.stt import (
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextEncoding,
@@ -14,7 +14,7 @@ from .stt import (
     StreamingSpeechToTextOptions,
     Transcript,
 )
-from .tts import (
+from vocalbin.deepgram.tts import (
     AudioContainer,
     AudioEncoding,
     FlushMode,

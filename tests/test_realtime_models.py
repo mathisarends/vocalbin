@@ -3,6 +3,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 
+from vocalbin.openai import realtime
 from vocalbin.openai.realtime import (
     SemanticVadConfig,
     ServerVadConfig,
@@ -10,9 +11,7 @@ from vocalbin.openai.realtime import (
     TranscriptionConfig,
     TranslationConfig,
     TranslationLanguage,
-    events,
 )
-from vocalbin.openai.realtime.messages import RealtimeTranscriptionSessionUpdate
 
 
 def test_realtime_transcription_config_defaults_and_normalizes_language() -> None:
@@ -31,12 +30,18 @@ def test_realtime_transcription_config_defaults_and_normalizes_language() -> Non
     }
 
 
-def test_realtime_transcription_config_rejects_invalid_fields() -> None:
-    with pytest.raises(ValidationError, match="language must not be blank"):
-        TranscriptionConfig(language=" ")
-
-    with pytest.raises(ValidationError, match="Extra inputs"):
-        TranscriptionConfig.model_validate({"unknown": True})
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        pytest.param({"language": " "}, "language must not be blank", id="language"),
+        pytest.param({"unknown": True}, "Extra inputs", id="unknown-field"),
+    ],
+)
+def test_realtime_transcription_config_rejects_invalid_fields(
+    fields: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        TranscriptionConfig.model_validate(fields)
 
 
 def test_semantic_vad_config_defaults_and_validates_eagerness() -> None:
@@ -65,7 +70,7 @@ def test_realtime_gpt_transcribe_serializes_server_vad_and_prompt() -> None:
             threshold=0.4, prefix_padding_ms=200, silence_duration_ms=900
         ),
     )
-    message = RealtimeTranscriptionSessionUpdate.from_config(config)
+    message = realtime.messages.RealtimeTranscriptionSessionUpdate.from_config(config)
     audio = message.model_dump(mode="json")["session"]["audio"]["input"]
 
     assert audio["transcription"] == {
@@ -91,7 +96,7 @@ def test_realtime_gpt_live_transcribe_serializes_delay_and_hints() -> None:
         keywords=["Sonos", "Spotify"],
         delay="low",
     )
-    message = RealtimeTranscriptionSessionUpdate.from_config(config)
+    message = realtime.messages.RealtimeTranscriptionSessionUpdate.from_config(config)
     audio = message.model_dump(mode="json")["session"]["audio"]["input"]
 
     assert audio["transcription"] == {
@@ -123,10 +128,12 @@ def test_realtime_config_rejects_unsupported_model_hints(
         TranscriptionConfig.model_validate(fields)
 
 
-def test_realtime_configs_reject_unknown_model_ids() -> None:
+def test_realtime_transcription_rejects_unknown_model_ids() -> None:
     with pytest.raises(ValidationError):
         TranscriptionConfig(model="transcription-future")
 
+
+def test_realtime_translation_rejects_unknown_model_ids() -> None:
     with pytest.raises(ValidationError):
         TranslationConfig(
             model="translation-future",
@@ -166,6 +173,6 @@ def test_realtime_translation_config_supports_documented_languages() -> None:
 
 
 def test_realtime_error_details_have_readable_string() -> None:
-    error = events.ErrorDetails(type="server_error", message="Unavailable")
+    error = realtime.events.ErrorDetails(type="server_error", message="Unavailable")
 
     assert str(error) == "[server_error] Unavailable"

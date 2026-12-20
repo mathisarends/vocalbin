@@ -1,6 +1,7 @@
 import asyncio
 import io
 import threading
+from collections.abc import Iterator
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -21,6 +22,7 @@ from vocalbin import (
     SpeechToTextError,
     TextToSpeechError,
     Transcript,
+    openai,
     ports,
 )
 from vocalbin.openai import (
@@ -38,7 +40,6 @@ from vocalbin.openai import (
     TextToSpeechVoice,
     TimestampGranularity,
 )
-from vocalbin.openai import client as openai_client
 
 
 class FakeEndpoint:
@@ -237,7 +238,7 @@ async def test_owned_sdk_client_is_closed_by_context_manager(
         assert api_key == "explicit-key"
         return cast(AsyncOpenAI, sdk)
 
-    monkeypatch.setattr(openai_client, "AsyncOpenAI", create_sdk)
+    monkeypatch.setattr(openai.client, "AsyncOpenAI", create_sdk)
 
     async with Client(api_key="explicit-key") as client:
         assert client.sdk is sdk
@@ -488,39 +489,65 @@ async def test_openai_path_upload_keeps_plain_text_response(tmp_path: Path) -> N
     assert result.text == result.raw == "plain transcript"
 
 
-@pytest.mark.parametrize("fail_open", [False, True])
-async def test_openai_path_upload_closes_file_when_open_is_cancelled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_open: bool
-) -> None:
-    path = tmp_path / "speech.wav"
-    path.write_bytes(b"audio")
-    opening = threading.Event()
-    release = threading.Event()
-    files: list[io.FileIO] = []
+class SlowFileOpen:
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.files: list[io.FileIO] = []
+        self.error: OSError | None = None
 
-    def open_file(path: Path, mode: str) -> io.FileIO:
-        opening.set()
-        assert release.wait(timeout=5)
-        if fail_open:
-            raise OSError("open failed")
+    def __call__(self, path: Path, mode: str) -> io.FileIO:
+        self.entered.set()
+        assert self.release.wait(timeout=5)
+        if self.error is not None:
+            raise self.error
         file = io.FileIO(path, mode)
-        files.append(file)
+        self.files.append(file)
         return file
 
+
+@pytest.fixture
+def slow_open(monkeypatch: pytest.MonkeyPatch) -> Iterator[SlowFileOpen]:
+    opening = SlowFileOpen()
+    monkeypatch.setattr(Path, "open", lambda path, mode: opening(path, mode))
+    yield opening
+    opening.release.set()
+
+
+async def cancel_upload_while_opening(path: Path, opening: SlowFileOpen) -> None:
     async with Client(api_key="local") as client:
-        monkeypatch.setattr(Path, "open", open_file)
         task = asyncio.create_task(client.stt().transcribe(path))
-        try:
-            assert await asyncio.to_thread(opening.wait, 5)
-            task.cancel()
-            await asyncio.sleep(0)
-        finally:
-            release.set()
+        assert await asyncio.to_thread(opening.entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        opening.release.set()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5)
 
-    if not fail_open:
-        assert len(files) == 1 and files[0].closed
+
+@pytest.fixture
+def speech_file(tmp_path: Path) -> Path:
+    path = tmp_path / "speech.wav"
+    path.write_bytes(b"audio")
+    return path
+
+
+async def test_openai_path_upload_closes_file_when_open_is_cancelled(
+    speech_file: Path, slow_open: SlowFileOpen
+) -> None:
+    await cancel_upload_while_opening(speech_file, slow_open)
+
+    assert len(slow_open.files) == 1 and slow_open.files[0].closed
+
+
+async def test_openai_path_upload_stays_cancelled_when_the_late_open_fails(
+    speech_file: Path, slow_open: SlowFileOpen
+) -> None:
+    slow_open.error = OSError("open failed")
+
+    await cancel_upload_while_opening(speech_file, slow_open)
+
+    assert slow_open.files == []
 
 
 async def test_openai_path_upload_closes_file_when_send_is_cancelled(

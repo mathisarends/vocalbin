@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+### Breaking
+
+| Before | After |
+| --- | --- |
+| Cartesia `client.tts(..., timeout=3)`, `tts.options.timeout` | `client.tts(..., timeout_seconds=3)`, `tts.options.timeout_seconds` |
+| `from vocalbin.openai.realtime import Provider` | `from vocalbin.openai.realtime import OpenAIProvider` |
+| `from vocalbin.cartesia.tts import Voice` | `from vocalbin.cartesia import Voice` |
+| Deepgram `flush_on="end"`, `"first_chunk"`, `"chunk"` | `flush_on=FlushMode.END`, `FlushMode.FIRST_CHUNK`, `FlushMode.CHUNK` from `vocalbin.deepgram` |
+
+- `cartesia.Client` rejects `timeout=` as an unknown option. Only the keyword and the
+  option field changed; the value is still in seconds.
+- The port `vocalbin.openai.realtime.ports.Provider` keeps its name. Only the built-in
+  implementation was renamed.
+- `deepgram.FlushMode` is a `StrEnum` instead of a `Literal` alias. The old strings are
+  still accepted at run time, but type checkers reject them.
+- The `type` of `vocalbin.events` and `vocalbin.deepgram.events` is a member of the new
+  `vocalbin.events.EventType`, and the `type` of `SemanticVadConfig` and
+  `ServerVadConfig` is a member of the new
+  `vocalbin.openai.realtime.TurnDetectionType`. Both are `StrEnum`s with the old
+  values: comparing with the string and JSON output are unchanged, while
+  `model_dump()` returns the member. Replace annotations such as
+  `Literal["turn.end"]` with `Literal[EventType.TURN_END]`.
+- JSON fields are typed with `pydantic.JsonValue` instead of `Any`: `Transcript.raw`,
+  `realtime.events.TranscriptCompleted.usage`, and the OpenAI options
+  `chunking_strategy` and `extra_body`. Their contents are unchanged. Narrow a value
+  before you use it, for example with `isinstance(raw["text"], str)`, and annotate
+  dictionaries you pass as `dict[str, JsonValue]`. Values that JSON cannot represent,
+  such as tuples, now raise a `ValidationError`.
+- `cartesia.TextToSpeechConfig.request_params()` and
+  `piper.TextToSpeechConfig.synthesis_params()` return a `TypedDict` instead of
+  `dict[str, Any]`. The keys and values are unchanged.
+
+### Added
+
+- `vocalbin.openai.realtime` exports `PCM_SAMPLE_RATE`.
+
+### Changed
+
+- Warnings from Deepgram Flux text to speech are logged by
+  `vocalbin.deepgram.tts.connection` instead of `vocalbin.deepgram.tts.client`.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added

@@ -23,26 +23,21 @@ from vocalbin.openai.realtime.messages import (
 from vocalbin.openai.realtime.models import SessionType
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RealtimeSessionSpec[EventT: (TranscriptionEvent, TranslationEvent)]:
-    """Everything that differs between the realtime session types.
-
-    Transcription and translation speak the same websocket protocol but name
-    their messages differently and end their streams on different events, so
-    those differences are kept here as data instead of in client subclasses.
-    """
-
     session_type: SessionType
     audio_append: type[RealtimeAudioAppend]
     input_finished: type[RealtimeInputFinished]
     final_event: type[Any]
     final_event_requires_finished_input: bool
-    event_types: frozenset[RealtimeMessageType]
+    exposed_event_types: frozenset[RealtimeMessageType]
     event_adapter: TypeAdapter[Any]
 
+    def append_message(self, audio: bytes) -> RealtimeAudioAppend:
+        return self.audio_append.from_audio(audio)
+
     def parse_event(self, payload: dict[str, Any]) -> EventT | None:
-        # Sessions also emit lifecycle events this library does not expose.
-        if payload.get("type") not in self.event_types:
+        if payload.get("type") not in self.exposed_event_types:
             return None
         return cast(EventT, self.event_adapter.validate_python(payload).to_event())
 
@@ -57,9 +52,8 @@ TRANSCRIPTION_SPEC = RealtimeSessionSpec[TranscriptionEvent](
     audio_append=RealtimeTranscriptionAudioAppend,
     input_finished=RealtimeTranscriptionAudioCommit,
     final_event=TranscriptCompleted,
-    # The transcriber additionally waits for every committed item to drain.
     final_event_requires_finished_input=True,
-    event_types=frozenset(
+    exposed_event_types=frozenset(
         {
             RealtimeMessageType.TRANSCRIPT_DELTA,
             RealtimeMessageType.TRANSCRIPT_COMPLETED,
@@ -76,9 +70,8 @@ TRANSLATION_SPEC = RealtimeSessionSpec[TranslationEvent](
     audio_append=RealtimeTranslationAudioAppend,
     input_finished=RealtimeTranslationSessionClose,
     final_event=TranslationClosed,
-    # The service closes a session once, so the event always ends the stream.
     final_event_requires_finished_input=False,
-    event_types=frozenset(
+    exposed_event_types=frozenset(
         {
             RealtimeMessageType.SOURCE_TRANSCRIPT_DELTA,
             RealtimeMessageType.TRANSLATION_TRANSCRIPT_DELTA,

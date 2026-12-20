@@ -1,5 +1,5 @@
-from .client import SpeechToText
-from .models import (
+from vocalbin.deepgram.stt.client import SpeechToText
+from vocalbin.deepgram.stt.models import (
     SpeechToTextConfig,
     SpeechToTextEncoding,
     SpeechToTextModel,
@@ -10,7 +10,7 @@ from .models import (
     StreamingSpeechToTextOptions,
     Transcript,
 )
-from .streaming import StreamingSpeechToText
+from vocalbin.deepgram.stt.streaming import StreamingSpeechToText
 
 __all__ = [
     "SpeechToText",

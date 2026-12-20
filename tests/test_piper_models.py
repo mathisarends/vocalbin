@@ -37,4 +37,4 @@ def test_config_rejects_negative_speaker_id() -> None:
 
 def test_config_is_immutable() -> None:
     with pytest.raises(ValidationError, match="frozen"):
-        TextToSpeechConfig().speaker_id = 1  # type: ignore[misc]
+        TextToSpeechConfig().speaker_id = 1  # type: ignore[misc]  # -- The test assigns to a frozen field.

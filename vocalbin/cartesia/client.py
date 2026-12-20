@@ -5,10 +5,8 @@ from typing import TYPE_CHECKING, Unpack
 
 from vocalbin.cartesia.credentials import Credentials
 from vocalbin.cartesia.errors import translate_errors
-from vocalbin.cartesia.stt.client import SpeechToText
-from vocalbin.cartesia.stt.models import SpeechToTextOptions
-from vocalbin.cartesia.tts.client import TextToSpeech
-from vocalbin.cartesia.tts.models import TextToSpeechOptions
+from vocalbin.cartesia.stt import SpeechToText, SpeechToTextOptions
+from vocalbin.cartesia.tts import TextToSpeech, TextToSpeechOptions
 from vocalbin.errors import TextToSpeechError
 from vocalbin.ports import AsyncClosable, Connectable
 
@@ -27,17 +25,8 @@ class Client(AsyncClosable, Connectable):
         *,
         sdk_client: AsyncCartesia | None = None,
     ) -> None:
-        if api_key is not None and sdk_client is not None:
-            raise ValueError("Pass either 'api_key' or 'sdk_client', not both.")
         self._owns_sdk = sdk_client is None
-        if sdk_client is None:
-            resolved_api_key = (
-                api_key
-                if api_key is not None
-                else Credentials().api_key.get_secret_value()
-            )
-            sdk_client = _create_sdk_client(resolved_api_key)
-        self._sdk = sdk_client
+        self._sdk: AsyncCartesia = _resolve_sdk_client(api_key, sdk_client)
         self._tts_socket: AsyncTTSResourceConnection | None = None
         self._tts_socket_manager: AsyncTTSResourceConnectionManager | None = None
         self._tts_socket_lock = asyncio.Lock()
@@ -54,7 +43,6 @@ class Client(AsyncClosable, Connectable):
         return SpeechToText(self, **options)
 
     async def connect(self) -> None:
-        """Open the text-to-speech WebSocket that every stream shares."""
         await self._open_tts_socket()
 
     async def aclose(self) -> None:
@@ -95,7 +83,19 @@ class Client(AsyncClosable, Connectable):
             await manager.__aexit__(None, None, None)
 
 
-def _create_sdk_client(api_key: str) -> AsyncCartesia:
+def _resolve_sdk_client(
+    api_key: str | None, sdk_client: AsyncCartesia | None
+) -> AsyncCartesia:
+    if sdk_client is None:
+        return _create_sdk_client(api_key)
+    if api_key is not None:
+        raise ValueError("Pass either 'api_key' or 'sdk_client', not both.")
+    return sdk_client
+
+
+def _create_sdk_client(api_key: str | None) -> AsyncCartesia:
+    if api_key is None:
+        api_key = Credentials().api_key.get_secret_value()
     try:
         from cartesia import AsyncCartesia
     except ImportError as exc:

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
-from typing import TYPE_CHECKING, Any, Self, Unpack
+from collections.abc import AsyncGenerator, Callable
+from typing import TYPE_CHECKING, Self, Unpack
 
-from openai import omit
+from openai import AsyncOpenAI, omit
 
 from vocalbin import ports
 from vocalbin.audio import Audio, AudioFormat, Container, Encoding
@@ -47,37 +47,42 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> Audio:
         config = self._resolve(overrides)
-        params = _request_params(text, config)
+        validate_text(text, max_length=_MAX_TEXT_LENGTH)
         with translate_errors(TextToSpeechError):
-            result = await self._client.sdk.audio.speech.create(**params)
+            result = await _request_speech(self._sdk.audio.speech.create, text, config)
         return Audio(result.content, _AUDIO_FORMATS[config.response_format])
 
     def stream(
         self, text: str, **overrides: Unpack[TextToSpeechOptions]
     ) -> SpeechStream:
         config = self._resolve(overrides)
-        params = _request_params(text, config)
+        validate_text(text, max_length=_MAX_TEXT_LENGTH)
         return SpeechStream(
-            self._stream(params), _AUDIO_FORMATS[config.response_format]
+            self._stream(text, config), _AUDIO_FORMATS[config.response_format]
         )
 
-    async def _stream(self, params: dict[str, Any]) -> AsyncGenerator[bytes]:
-        speech = self._client.sdk.audio.speech
+    @property
+    def _sdk(self) -> AsyncOpenAI:
+        return self._client.sdk
+
+    async def _stream(
+        self, text: str, config: TextToSpeechConfig
+    ) -> AsyncGenerator[bytes]:
+        create = self._sdk.audio.speech.with_streaming_response.create
         with translate_errors(TextToSpeechError):
-            async with speech.with_streaming_response.create(**params) as response:
+            async with _request_speech(create, text, config) as response:
                 async for chunk in response.iter_bytes():
                     yield chunk
 
 
-def _request_params(text: str, config: TextToSpeechConfig) -> dict[str, Any]:
-    validate_text(text, max_length=_MAX_TEXT_LENGTH)
-    return {
-        "input": text,
-        "model": config.model,
-        "voice": config.voice,
-        "instructions": config.instructions
-        if config.instructions is not None
-        else omit,
-        "response_format": config.response_format,
-        "speed": config.speed if config.speed is not None else omit,
-    }
+def _request_speech[ResponseT](
+    create: Callable[..., ResponseT], text: str, config: TextToSpeechConfig
+) -> ResponseT:
+    return create(
+        input=text,
+        model=config.model,
+        voice=config.voice,
+        instructions=config.instructions if config.instructions is not None else omit,
+        response_format=config.response_format,
+        speed=config.speed if config.speed is not None else omit,
+    )

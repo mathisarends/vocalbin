@@ -15,7 +15,7 @@ class Word(BaseModel):
 
 
 class StreamWarning(events.Event):
-    type: Literal["warning"] = "warning"
+    type: Literal[events.EventType.WARNING] = events.EventType.WARNING
     code: str
     description: str
 
@@ -24,13 +24,10 @@ class _TurnDetails(BaseModel):
     turn_index: int
     words: list[Word] = Field(default_factory=list)
     end_of_turn_confidence: float
-    # Reported only by flux-general-multi and with language hints, respectively.
     languages: list[str] | None = None
     languages_hinted: list[str] | None = None
 
 
-# Each event extends its provider-neutral counterpart, so code that matches on
-# ``vocalbin.events`` handles Flux turns without knowing about Deepgram.
 class TurnStart(_TurnDetails, events.TurnStart):
     pass
 

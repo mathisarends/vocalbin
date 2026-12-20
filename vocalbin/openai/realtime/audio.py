@@ -8,6 +8,8 @@ from typing import Any
 from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE
 from vocalbin.openai.realtime.ports import AudioInput
 
+_DEFAULT_CHUNK_SIZE = 4800
+
 
 class AudioStreamInput(AudioInput):
     def __init__(
@@ -47,20 +49,11 @@ class MicrophoneInput(AudioInput):
         *,
         chunk_duration_ms: float | None = None,
     ) -> None:
-        sample_rate = _validate_sample_rate(sample_rate)
-        if chunk_size is not None and chunk_duration_ms is not None:
-            raise ValueError("Pass either chunk_size or chunk_duration_ms, not both.")
-        if chunk_duration_ms is not None:
-            if not math.isfinite(chunk_duration_ms) or chunk_duration_ms <= 0:
-                raise ValueError("chunk_duration_ms must be positive and finite")
-            chunk_size = round(sample_rate * chunk_duration_ms / 1000)
-        if chunk_size is None:
-            chunk_size = 4800
-        if not isinstance(chunk_size, int) or chunk_size < 1:
-            raise ValueError("chunk_size must represent at least one whole sample")
         self._device_index = device_index
-        self._sample_rate = sample_rate
-        self._chunk_size = chunk_size
+        self._sample_rate = _validate_sample_rate(sample_rate)
+        self._chunk_size = _resolve_chunk_size(
+            chunk_size, chunk_duration_ms, sample_rate=sample_rate
+        )
         self._overflow_count = 0
         self._stream: Any | None = None
         self._active = False
@@ -110,7 +103,8 @@ class MicrophoneInput(AudioInput):
         self._active = True
 
     async def stop(self) -> None:
-        if not self._active:
+        stream = self._stream
+        if not self._active or stream is None:
             return
 
         self._active = False
@@ -119,10 +113,9 @@ class MicrophoneInput(AudioInput):
             self._read_complete.wait,
             1.0,
         )
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        stream.stop()
+        stream.close()
+        self._stream = None
 
     async def stream_chunks(self) -> AsyncIterator[bytes]:
         while self._active and self._stream is not None:
@@ -148,3 +141,19 @@ def _validate_sample_rate(sample_rate: int) -> int:
     if not isinstance(sample_rate, int) or sample_rate < 1:
         raise ValueError("sample_rate must be a positive integer")
     return sample_rate
+
+
+def _resolve_chunk_size(
+    chunk_size: int | None, chunk_duration_ms: float | None, *, sample_rate: int
+) -> int:
+    if chunk_size is not None and chunk_duration_ms is not None:
+        raise ValueError("Pass either chunk_size or chunk_duration_ms, not both.")
+    if chunk_duration_ms is not None:
+        if not math.isfinite(chunk_duration_ms) or chunk_duration_ms <= 0:
+            raise ValueError("chunk_duration_ms must be positive and finite")
+        chunk_size = round(sample_rate * chunk_duration_ms / 1000)
+    if chunk_size is None:
+        chunk_size = _DEFAULT_CHUNK_SIZE
+    if not isinstance(chunk_size, int) or chunk_size < 1:
+        raise ValueError("chunk_size must represent at least one whole sample")
+    return chunk_size

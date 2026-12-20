@@ -16,3 +16,11 @@ repos:
       - id: ruff
         args: [--fix]
       - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: smelt
+        name: smelt
+        entry: uv run smelt check --staged --strict-coverage --fail-on warning
+        language: system
+        pass_filenames: false

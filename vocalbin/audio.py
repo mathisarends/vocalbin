@@ -42,10 +42,8 @@ _UNKNOWN_CONTENT_TYPE = "application/octet-stream"
 @dataclass(frozen=True, slots=True)
 class AudioFormat:
     encoding: Encoding | str
-    # None when a provider does not document the rate of a compressed codec.
     sample_rate: int | None = None
     channels: int = 1
-    # None means headerless audio that can be consumed chunk by chunk.
     container: Container | str | None = None
 
     @property

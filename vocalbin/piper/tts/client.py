@@ -5,12 +5,16 @@ import queue
 import threading
 from collections.abc import AsyncGenerator, Generator, Iterator
 from contextlib import closing
-from typing import TYPE_CHECKING, Any, Self, Unpack
+from typing import TYPE_CHECKING, Self, Unpack
 
 from vocalbin import ports
 from vocalbin.audio import Audio
 from vocalbin.handles import OptionsHandle
-from vocalbin.piper.tts.models import TextToSpeechConfig, TextToSpeechOptions
+from vocalbin.piper.tts.models import (
+    SynthesisParams,
+    TextToSpeechConfig,
+    TextToSpeechOptions,
+)
 from vocalbin.streams import SpeechStream
 from vocalbin.text import validate_text
 
@@ -79,7 +83,7 @@ def _synthesize(
     )
 
 
-def _build_syn_config(params: dict[str, Any]) -> SynthesisConfig:
+def _build_syn_config(params: SynthesisParams) -> SynthesisConfig:
     try:
         from piper.config import SynthesisConfig
     except ImportError as exc:
@@ -107,8 +111,7 @@ async def _stream_sync_generator(
                         if stopped.is_set():
                             break
                         publish(chunk)
-            except BaseException as exc:
-                # The async consumer must see failures raised in the worker thread.
+            except BaseException as exc:  # noqa: BLE001 -- The consumer raises it again.
                 publish(exc)
             publish(None)
         except queue.ShutDown:
@@ -131,6 +134,9 @@ async def _stream_sync_generator(
             yield item
     finally:
         stopped.set()
-        # Wake a producer blocked on a full buffer before joining its thread.
-        buffer.shutdown(immediate=True)
+        _unblock_producer(buffer)
         await asyncio.to_thread(thread.join)
+
+
+def _unblock_producer(buffer: queue.Queue[bytes | BaseException | None]) -> None:
+    buffer.shutdown(immediate=True)

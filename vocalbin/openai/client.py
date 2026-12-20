@@ -3,10 +3,8 @@ from typing import Unpack
 from openai import AsyncOpenAI
 
 from vocalbin.openai.credentials import Credentials
-from vocalbin.openai.stt.client import SpeechToText
-from vocalbin.openai.stt.models import SpeechToTextOptions
-from vocalbin.openai.tts.client import TextToSpeech
-from vocalbin.openai.tts.models import TextToSpeechOptions
+from vocalbin.openai.stt import SpeechToText, SpeechToTextOptions
+from vocalbin.openai.tts import TextToSpeech, TextToSpeechOptions
 from vocalbin.ports import AsyncClosable
 
 
@@ -17,17 +15,8 @@ class Client(AsyncClosable):
         *,
         sdk_client: AsyncOpenAI | None = None,
     ) -> None:
-        if api_key is not None and sdk_client is not None:
-            raise ValueError("Pass either 'api_key' or 'sdk_client', not both.")
         self._owns_sdk = sdk_client is None
-        if sdk_client is None:
-            resolved_api_key = (
-                api_key
-                if api_key is not None
-                else Credentials().api_key.get_secret_value()
-            )
-            sdk_client = AsyncOpenAI(api_key=resolved_api_key)
-        self._sdk = sdk_client
+        self._sdk = _resolve_sdk_client(api_key, sdk_client)
 
     @property
     def sdk(self) -> AsyncOpenAI:
@@ -42,3 +31,19 @@ class Client(AsyncClosable):
     async def aclose(self) -> None:
         if self._owns_sdk:
             await self._sdk.close()
+
+
+def _resolve_sdk_client(
+    api_key: str | None, sdk_client: AsyncOpenAI | None
+) -> AsyncOpenAI:
+    if sdk_client is None:
+        return _create_sdk_client(api_key)
+    if api_key is not None:
+        raise ValueError("Pass either 'api_key' or 'sdk_client', not both.")
+    return sdk_client
+
+
+def _create_sdk_client(api_key: str | None) -> AsyncOpenAI:
+    if api_key is None:
+        api_key = Credentials().api_key.get_secret_value()
+    return AsyncOpenAI(api_key=api_key)

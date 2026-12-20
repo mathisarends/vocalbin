@@ -261,9 +261,10 @@ async def test_entering_a_session_starts_the_request_before_audio_is_awaited() -
 
     async with SpeechSession(synthesizer, PCM) as session:
         await session.send("early")
-        await asyncio.wait_for(synthesizer.started.wait(), timeout=1)
-        while not synthesizer.received:
-            await asyncio.sleep(0)
+        async with asyncio.timeout(1):
+            await synthesizer.started.wait()
+            while not synthesizer.received:
+                await asyncio.sleep(0)
         assert synthesizer.received == ["early"]
 
     assert synthesizer.closed

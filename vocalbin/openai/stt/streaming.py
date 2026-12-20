@@ -5,7 +5,6 @@ from vocalbin import events, ports
 from vocalbin.errors import SpeechToTextError
 from vocalbin.handles import OptionsHandle
 from vocalbin.openai import realtime
-from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE
 from vocalbin.streams import Stream
 
 
@@ -16,13 +15,13 @@ class StreamingSpeechToText(
     def __init__(
         self,
         *,
-        sample_rate: int = PCM_SAMPLE_RATE,
+        sample_rate: int = realtime.PCM_SAMPLE_RATE,
         provider: realtime.ports.Provider | None = None,
         **options: Unpack[realtime.TranscriptionOptions],
     ) -> None:
         self._sample_rate = sample_rate
         super().__init__(
-            provider if provider is not None else realtime.Provider(),
+            provider if provider is not None else realtime.OpenAIProvider(),
             realtime.TranscriptionConfig,
             {
                 "model": "gpt-transcribe",
@@ -43,7 +42,15 @@ class StreamingSpeechToText(
             audio_input=realtime.AudioStreamInput(audio, sample_rate=self._sample_rate),
             provider=self._client,
             single_turn=True,
-            **config.model_dump(),
+            model=config.model,
+            language=config.language,
+            languages=config.languages,
+            prompt=config.prompt,
+            keywords=config.keywords,
+            delay=config.delay,
+            noise_reduction=config.noise_reduction,
+            turn_detection=config.turn_detection,
+            include_logprobs=config.include_logprobs,
         )
         return Stream(_listen(transcriber))
 

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from vocalbin.piper.config import Config
+from vocalbin.piper import Config
 
 
 def test_config_reads_model_path(monkeypatch: pytest.MonkeyPatch) -> None:

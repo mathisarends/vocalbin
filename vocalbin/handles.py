@@ -6,12 +6,6 @@ from pydantic import BaseModel
 
 
 class OptionsHandle[ClientT, ConfigT: BaseModel]:
-    """An immutable set of validated options bound to a provider client.
-
-    Only the explicitly passed options are kept, so a per-call override or a
-    derived handle inherits them and re-applies the provider defaults for the rest.
-    """
-
     def __init__(
         self,
         client: ClientT,

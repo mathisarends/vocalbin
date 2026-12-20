@@ -14,7 +14,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from vocalbin.deepgram import Client, TextToSpeech, TextToSpeechModel
+from vocalbin.deepgram import Client, FlushMode, TextToSpeech, TextToSpeechModel
 
 load_dotenv()
 
@@ -52,7 +52,7 @@ async def stream_text_chunks(tts: TextToSpeech) -> None:
     async with tts.stream(
         text_chunks(),
         model=TextToSpeechModel.AURA_2_ORION_EN,
-        flush_on="first_chunk",
+        flush_on=FlushMode.FIRST_CHUNK,
     ) as speech:
         async for chunk in speech:
             audio.extend(chunk)

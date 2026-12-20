@@ -1,6 +1,5 @@
-from ..generated import Voice
-from .client import TextToSpeech
-from .models import (
+from vocalbin.cartesia.tts.client import TextToSpeech
+from vocalbin.cartesia.tts.models import (
     AudioEncoding,
     BitRate,
     Mp3OutputFormat,
@@ -24,6 +23,5 @@ __all__ = [
     "TextToSpeechConfig",
     "TextToSpeechModel",
     "TextToSpeechOptions",
-    "Voice",
     "WavOutputFormat",
 ]

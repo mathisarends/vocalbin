@@ -1,14 +1,14 @@
-from .client import Client
-from .credentials import Credentials
-from .generated import Voice
-from .stt import (
+from vocalbin.cartesia.client import Client
+from vocalbin.cartesia.credentials import Credentials
+from vocalbin.cartesia.generated import Voice
+from vocalbin.cartesia.stt import (
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextEncoding,
     SpeechToTextModel,
     SpeechToTextOptions,
 )
-from .tts import (
+from vocalbin.cartesia.tts import (
     AudioEncoding,
     BitRate,
     Mp3OutputFormat,

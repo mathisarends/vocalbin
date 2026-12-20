@@ -5,9 +5,6 @@ from typing import Any
 import httpx2
 import pytest
 
-# Use the SDK's error classes when installed and stand-ins when running the
-# suite without provider extras.
-
 
 class _StandInCartesiaError(Exception):
     pass
@@ -50,7 +47,6 @@ def cartesia_error(monkeypatch: pytest.MonkeyPatch) -> type[Exception]:
     return CartesiaError
 
 
-# Deepgram loads its SDK and transport errors together.
 @pytest.fixture
 def deepgram_api_error(
     monkeypatch: pytest.MonkeyPatch, websocket_exception: type[Exception]

@@ -33,10 +33,11 @@ class _AsyncMultipart:
         self._stream = stream
         self.seek(0)
 
-    # The SDK requires file-like rewind methods to retry streamed request bodies.
+    # smelt: ignore-next[complexity/unused-definition] -- The SDK calls it on a retry.
     def seekable(self) -> bool:
         return True
 
+    # smelt: ignore-next[complexity/unused-definition] -- The SDK calls it on a retry.
     def tell(self) -> int:
         return self._offset
 
@@ -52,7 +53,6 @@ class _AsyncMultipart:
         return chunk
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        # Older SDK versions retry by iterating the body again without seeking.
         self.seek(0)
         while chunk := await self.read():
             yield chunk
@@ -76,7 +76,6 @@ async def transcribe_file(
     try:
         audio = await asyncio.shield(opening)
     except asyncio.CancelledError:
-        # Opening can finish in the worker even after cancellation.
         await asyncio.shield(_close_after_open(opening))
         raise
     try:
@@ -87,17 +86,14 @@ async def transcribe_file(
             data=form,
             files={"file": (filename if filename is not None else path.name, audio)},
         )
-        # The SDK recognizes lowercase multipart/form-data as a request to
-        # encode the form itself. This case-insensitive media type carries
-        # the already encoded, replayable body through its raw content path.
         return await client.post(
             _TRANSCRIPTIONS_PATH,
             cast_to=_RESPONSE_TYPES[response_format],
             content=_AsyncMultipart(cast(httpx2.SyncByteStream, multipart.stream)),
             options={
                 "headers": {
-                    "Content-Type": multipart.headers["Content-Type"].replace(
-                        "multipart/", "Multipart/", 1
+                    "Content-Type": _hide_form_from_sdk(
+                        multipart.headers["Content-Type"]
                     ),
                     "Content-Length": multipart.headers["Content-Length"],
                 },
@@ -106,6 +102,10 @@ async def transcribe_file(
         )
     finally:
         await asyncio.shield(asyncio.to_thread(audio.close))
+
+
+def _hide_form_from_sdk(content_type: str) -> str:
+    return content_type.replace("multipart/", "Multipart/", 1)
 
 
 async def _close_after_open(opening: asyncio.Task[BinaryIO]) -> None:

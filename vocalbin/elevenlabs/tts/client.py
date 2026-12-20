@@ -31,7 +31,7 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
         config = self._resolve(overrides)
         request = self._request(text, config, streaming=False)
         with translate_errors(TextToSpeechError):
-            response = await self._client.http.send(request)
+            response = await self._http.send(request)
             response.raise_for_status()
         return Audio(response.content, config.audio_format)
 
@@ -45,9 +45,13 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
         request = self._request(text, config, streaming=True)
         return SpeechStream(self._stream(request), format)
 
+    @property
+    def _http(self) -> httpx2.AsyncClient:
+        return self._client.http
+
     async def _stream(self, request: httpx2.Request) -> AsyncGenerator[bytes]:
         with translate_errors(TextToSpeechError):
-            response = await self._client.http.send(request, stream=True)
+            response = await self._http.send(request, stream=True)
             try:
                 if response.is_error:
                     await response.aread()
@@ -62,7 +66,7 @@ class TextToSpeech(OptionsHandle["Client", TextToSpeechConfig], ports.TextToSpee
     ) -> httpx2.Request:
         validate_text(text)
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{config.voice_id}"
-        return self._client.http.build_request(
+        return self._http.build_request(
             "POST",
             url + ("/stream" if streaming else ""),
             params={"output_format": config.output_format},

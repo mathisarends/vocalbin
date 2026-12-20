@@ -31,7 +31,7 @@ jobs:
 
       - name: Check architecture and source conventions
         run: |
-          uv run smelt check --fail-on warning --format concise
+          uv run smelt check --strict-coverage --fail-on warning --format concise
           uv run ruff check .
 
       - name: Run unit tests

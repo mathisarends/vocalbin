@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Self, Unpack
 
+import httpx2
+
 from vocalbin import ports
 from vocalbin.elevenlabs.errors import translate_errors
 from vocalbin.elevenlabs.stt.models import SpeechToTextConfig, SpeechToTextOptions
@@ -40,7 +42,7 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
         if config.language_code is not None:
             fields["language_code"] = config.language_code
         with translate_errors(SpeechToTextError):
-            response = await self._client.http.post(
+            response = await self._http.post(
                 "https://api.elevenlabs.io/v1/speech-to-text",
                 data=fields,
                 files={"file": (filename or "audio", audio)},
@@ -48,3 +50,7 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
             response.raise_for_status()
         raw = response.json()
         return Transcript(text=raw["text"], raw=raw)
+
+    @property
+    def _http(self) -> httpx2.AsyncClient:
+        return self._client.http

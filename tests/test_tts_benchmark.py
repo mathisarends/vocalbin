@@ -5,6 +5,7 @@ import pytest
 
 from scripts import benchmark_tts as bench
 from vocalbin import AsyncClosable, Connectable
+from vocalbin.deepgram import FlushMode
 
 
 class FakeService(AsyncClosable, Connectable):
@@ -142,13 +143,13 @@ def test_benchmark_summary_uses_median_and_nearest_rank_p95() -> None:
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--runs", "0"],
-        ["--warmup", "0"],
-        ["--timeout-seconds", "nan"],
-        ["--text", " "],
-        ["--text-chunks", "Hello"],
-        ["--first-text-delay-ms", "1"],
-        ["--buffer-delay-ms", "5001"],
+        pytest.param(["--runs", "0"], id="no-runs"),
+        pytest.param(["--warmup", "0"], id="no-warmup"),
+        pytest.param(["--timeout-seconds", "nan"], id="nan-timeout"),
+        pytest.param(["--text", " "], id="blank-text"),
+        pytest.param(["--text-chunks", "Hello"], id="chunks-for-a-text-provider"),
+        pytest.param(["--first-text-delay-ms", "1"], id="delay-without-chunks"),
+        pytest.param(["--buffer-delay-ms", "5001"], id="too-long-buffer-delay"),
     ],
 )
 def test_benchmark_rejects_invalid_options(extra: list[str]) -> None:
@@ -170,7 +171,7 @@ def test_benchmark_parses_incremental_text_without_loading_credentials() -> None
     )
     assert options.text_chunks == ("First. ", "Second.")
     assert options.text == "First. Second."
-    assert options.flush_on == "first_chunk"
+    assert options.flush_on is FlushMode.FIRST_CHUNK
 
 
 @pytest.mark.parametrize(
@@ -244,10 +245,15 @@ async def test_benchmark_paces_flushes_outside_the_measured_requests(
 
 def test_benchmark_pacing_can_be_disabled_for_burst_measurements() -> None:
     assert bench.request_pause_ms(bench.Options("deepgram", pause_ms=0)) == 0
-    assert bench.request_pause_ms(bench.Options("deepgram", flush_on="end")) == 3100
+    assert (
+        bench.request_pause_ms(bench.Options("deepgram", flush_on=FlushMode.END))
+        == 3100
+    )
     assert (
         bench.request_pause_ms(
-            bench.Options("deepgram", flush_on="chunk", text_chunks=("a", "b", "c"))
+            bench.Options(
+                "deepgram", flush_on=FlushMode.CHUNK, text_chunks=("a", "b", "c")
+            )
         )
         == 9300
     )

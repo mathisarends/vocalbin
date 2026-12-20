@@ -1,6 +1,6 @@
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 type AudioFormat = Literal["pcm16"]
 
@@ -10,7 +10,6 @@ class Event(BaseModel):
 
 
 class Logprob(BaseModel):
-    # Scored alternatives come straight from the API, which may add fields.
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     token: str
@@ -51,7 +50,7 @@ class TranscriptCompleted(Event):
     item_id: str
     event_id: str | None = None
     logprobs: list[Logprob] | None = None
-    usage: dict[str, Any] | None = None
+    usage: dict[str, JsonValue] | None = None
 
 
 class SpeechStarted(Event):

@@ -12,12 +12,10 @@ from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from statistics import median
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from vocalbin import AsyncClosable, Connectable
-
-if TYPE_CHECKING:
-    from vocalbin.deepgram import FlushMode
+from vocalbin.deepgram import FlushMode
 
 _DEFAULT_TEXT = "Hello! This is a first-audio latency benchmark."
 
@@ -36,7 +34,7 @@ class Options:
     voice: str | None = None
     model_path: str | None = None
     buffer_delay_ms: int = 0
-    flush_on: FlushMode = "first_chunk"
+    flush_on: FlushMode = FlushMode.FIRST_CHUNK
     timeout_seconds: float = 30
     pause_ms: int | None = None
 
@@ -170,9 +168,9 @@ def request_pause_ms(options: Options) -> int:
     chunks = len(options.text_chunks) or 1
     flushes = (
         chunks
-        if options.flush_on == "chunk"
+        if options.flush_on == FlushMode.CHUNK
         else min(chunks, 2)
-        if options.flush_on == "first_chunk"
+        if options.flush_on == FlushMode.FIRST_CHUNK
         else 1
     )
     return 3100 * flushes
@@ -298,7 +296,10 @@ def parse_options(argv: list[str] | None = None) -> Options:
     parser.add_argument("--model-path")
     parser.add_argument("--buffer-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument(
-        "--flush-on", choices=("end", "first_chunk", "chunk"), default="first_chunk"
+        "--flush-on",
+        type=FlushMode,
+        choices=tuple(FlushMode),
+        default=FlushMode.FIRST_CHUNK,
     )
     parser.add_argument("--timeout-seconds", type=positive_float, default=30)
     args = parser.parse_args(argv)

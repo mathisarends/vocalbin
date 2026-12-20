@@ -1,4 +1,5 @@
-version: 2
+version: 4
+extends: [pkg:house_policy/base.yml]
 
 project:
   source_roots: [.]
@@ -11,6 +12,7 @@ project:
       reason: Benchmark and voice generation scripts are development tools.
 
 architecture:
+  default_third_party: deny
   import_graph:
     transitive: true
     cycles: [modules]
@@ -19,92 +21,266 @@ architecture:
   layers:
     core:
       modules: [vocalbin]
-      third_party: {default: deny, allow: [pydantic]}
+      third_party: {allow: [pydantic]}
     openai_credentials:
       modules: [vocalbin.openai.credentials]
+      third_party: {allow: [pydantic, pydantic_settings]}
     realtime:
       modules: [vocalbin.openai.realtime]
       may_depend_on: [openai_credentials]
+      third_party: {allow: [numpy, pydantic, pydantic_settings, sounddevice, soxr, websockets]}
     openai:
       modules: [vocalbin.openai]
       may_depend_on: [core, openai_credentials, realtime]
+      third_party:
+        allow: [httpx2, numpy, openai, pydantic, pydantic_settings, sounddevice, soxr, websockets]
     cartesia:
       modules: [vocalbin.cartesia]
       may_depend_on: [core]
+      third_party: {allow: [cartesia, pydantic, pydantic_settings]}
     deepgram:
       modules: [vocalbin.deepgram]
       may_depend_on: [core]
+      third_party: {allow: [deepgram, httpx, pydantic, pydantic_settings, websockets]}
     elevenlabs:
       modules: [vocalbin.elevenlabs]
       may_depend_on: [core]
+      third_party: {allow: [httpx2, pydantic, pydantic_settings]}
     piper:
       modules: [vocalbin.piper]
       may_depend_on: [core]
+      third_party: {allow: [piper, pydantic, pydantic_settings]}
+  optional_imports:
+    # A provider facade must import without its extra and fail on first use.
+    default_entries:
+      - vocalbin
+      - vocalbin.cartesia
+      - vocalbin.deepgram
+      - vocalbin.elevenlabs
+      - vocalbin.openai
+      - vocalbin.openai.realtime
+      - vocalbin.piper
+    extras:
+      realtime: {imports: [websockets]}
+      audio: {imports: [numpy, sounddevice, soxr]}
+      cartesia: {imports: [cartesia]}
+      piper: {imports: [piper]}
+      deepgram: {imports: [deepgram, httpx]}
+  importers:
+    openai: {only: [vocalbin.openai.**]}
+    cartesia: {only: [vocalbin.cartesia.**]}
+    deepgram: {only: [vocalbin.deepgram.**]}
+    piper: {only: [vocalbin.piper.**]}
+    resampling:
+      dependencies: [numpy, soxr]
+      only: [vocalbin.openai.realtime.resampling]
+    microphone:
+      dependencies: [sounddevice]
+      only: [vocalbin.openai.realtime.audio]
+    settings:
+      dependencies: [pydantic_settings]
+      only:
+        - vocalbin.cartesia.credentials
+        - vocalbin.deepgram.credentials
+        - vocalbin.elevenlabs.credentials
+        - vocalbin.openai.credentials
+        - vocalbin.piper.config
   packages:
-    speech:
-      match: vocalbin
+    - match: vocalbin
       required: [ports]
-    realtime:
-      match: vocalbin.openai.realtime
+      min_importers_to_export: 2
+    - match: [vocalbin.openai, vocalbin.cartesia, vocalbin.deepgram, vocalbin.elevenlabs]
+      required: [client, credentials]
+      min_importers_to_export: 2
+      min_imports_to_bundle: 2
+    - match: vocalbin.openai.realtime
       required: [ports, models]
-    openai:
-      match: vocalbin.openai
-      required: [client, credentials]
-    cartesia:
-      match: vocalbin.cartesia
-      required: [client, credentials]
-    deepgram:
-      match: vocalbin.deepgram
-      required: [client, credentials]
-    elevenlabs:
-      match: vocalbin.elevenlabs
-      required: [client, credentials]
-    piper:
-      match: vocalbin.piper
+      min_importers_to_export: 2
+      min_imports_to_bundle: 2
+    - match: vocalbin.piper
       required: [client, config]
+      min_importers_to_export: 2
+      min_imports_to_bundle: 2
 
 style:
+  future_annotations: when-needed
+  imports: {style: absolute}
   private_modules: forbid
-  reexports: all
+  forbidden_names: [utils, util, helpers, helper, common, misc, shared, stuff]
+  type_dispatch: {style: match, min_branches: 2}
+  dataclass_options: [frozen, slots]
   str_enum_values: explicit
+  reexports: all
+  module_logger_name: logger
+  ordering: {constants_first: true}
+  file_naming: {yaml_extension: yml}
+  navigation:
+    namespace_types:
+      - cartesia.AsyncCartesia
+      - deepgram.AsyncDeepgramClient
+      - httpx2.AsyncClient
+      - openai.AsyncOpenAI
+  errors:
+    base: vocalbin.errors.VocalbinError
+    # Wrong arguments, wrong call order and a missing extra are caller mistakes.
+    allow: [ImportError, RuntimeError, ValueError]
 
 rules:
-  architecture/layer-boundary: error
-  architecture/forbidden-third-party-import: error
+  architecture/eager-optional-import: error
+  architecture/forbidden-importer: error
+  architecture/forbidden-layer-dependency: error
   architecture/import-cycle: error
-  architecture/shared-imports-feature: error
+  architecture/unclassified-module: error
   architecture/uncovered-source: error
-  architecture/missing-required-module: error
+  architecture/unknown-layer: error
 
-  complexity/excess-positional-parameters: {severity: warning, max: 3}
-  complexity/duplicate-function: warning
-  complexity/forbidden-nested-conditional: warning
-  frameworks/prefer-secret-type: warning
-  idioms/bundled-instance-assignment: warning
-  idioms/missing-broad-except-reason: warning
-  idioms/duplicate-narrowing-assert: warning
-  idioms/loop-invariant-collection: warning
-  idioms/redundant-getattr: warning
-  layout/definition-order: warning
-  layout/forbidden-private-module: error
-  layout/reexport-only-module: warning
-  layout/misplaced-module-logger: warning
-  layout/redundant-comment: warning
-  modeling/str-enum-value-convention: warning
-  modeling/mutable-field-in-frozen-dataclass: warning
-  modeling/prefer-error-name: warning
-  typing/implicit-optional-default: warning
-  typing/deprecated-async-contextmanager-return: warning
-  typing/prefer-inline-type-parameters: warning
-  visibility/misplaced-dunder-all: error
-  visibility/reexport-convention: warning
-  visibility/redundant-private-delegate: warning
+  api/deep-reexport: error
+  api/excess-package-import-paths: error
+  api/foreign-reexport: error
+  api/misplaced-dunder-all: error
+  api/missing-facade-export: error
+  api/missing-required-module: error
+  api/prefer-facade-import: error
+  api/reexport-convention: error
+  api/reexport-only-module: error
 
-  tests/string-patch-target: warning
-  tests/missing-outcome-check: warning
-  tests/vacuous-assertion: warning
-  tests/unbounded-wait: warning
-  tests/missing-await-assertion: warning
-  tests/nondeterministic-data: warning
-  tests/missing-skip-reason: warning
-  tests/duplicate-fixture-name: warning
+  complexity/duplicate-function: error
+  complexity/duplicate-parameter-group: error
+  complexity/excess-attribute-depth: error
+  complexity/excess-boolean-nesting: error
+  complexity/excess-boolean-terms: error
+  complexity/excess-comprehension-steps: {severity: error, max: 1}
+  complexity/excess-constructor-decisions: {severity: error, max: 2}
+  complexity/excess-constructor-parameters: error
+  complexity/excess-module-imports: {severity: error, max: 10}
+  complexity/excess-positional-parameters: {severity: error, max: 3}
+  complexity/excess-private-definitions: {severity: error, max: 12}
+  complexity/forbidden-generator-unpacking: error
+  complexity/forbidden-nested-conditional: error
+  complexity/inline-call-argument: error
+  complexity/inline-constructor-receiver: error
+  complexity/repeated-numeric-factor: error
+  complexity/unused-definition: error
+
+  idioms/bundled-instance-assignment: error
+  idioms/conditional-dict-unpacking: error
+  idioms/duplicate-narrowing-assert: error
+  idioms/fallback-on-falsy-value: error
+  idioms/inline-dict-lookup: error
+  idioms/loop-invariant-collection: error
+  idioms/prefer-callable-instance: error
+  idioms/prefer-explicit-else: error
+  idioms/prefer-match-type-dispatch: error
+  idioms/redundant-getattr: error
+  idioms/redundant-name-alias: error
+
+  layout/callee-before-caller: error
+  layout/definition-order: error
+  layout/misplaced-module-logger: error
+  layout/misplaced-private-constant: error
+  layout/misplaced-static-helper: error
+  layout/missing-interface-docstring: error
+  layout/redundant-comment: error
+  layout/redundant-module-name: error
+
+  modeling/anonymous-dict-return: error
+  modeling/anonymous-tuple-record: error
+  modeling/dataclass-field-mutation: error
+  modeling/duplicate-class-name: error
+  modeling/excess-literal-key-lookups: error
+  modeling/forbidden-class-affix: error
+  modeling/implicit-duration-unit: error
+  modeling/missing-dataclass-option: error
+  modeling/mutable-field-in-frozen-dataclass: error
+  modeling/parallel-mapping-fields: error
+  modeling/parallel-record-fields: error
+  modeling/prefer-domain-exception: error
+  modeling/prefer-error-name: error
+  modeling/prefer-str-enum-alias: error
+  modeling/prefer-str-enum-discriminator: error
+  modeling/prefer-str-enum-dispatch: error
+  modeling/redundant-str-enum-value: error
+  modeling/str-enum-value-convention: error
+
+  pydantic/forbidden-settings-default: error
+  pydantic/prefer-model: error
+  pydantic/prefer-secret-type: error
+
+  typing/deprecated-async-contextmanager-return: error
+  typing/duplicate-literal-type: error
+  typing/implicit-keyword-contract: error
+  typing/literal-duplicates-enum: error
+  typing/prefer-inline-type-parameters: error
+  typing/prefer-named-mapping-key: error
+  typing/prefer-narrow-string-parameter: error
+  typing/prefer-unquoted-annotations: error
+  typing/redundant-future-annotations: error
+  typing/untyped-dict-field: error
+  typing/untyped-dict-return: error
+
+  visibility/foreign-private-access: error
+  visibility/prefer-private-symbol: error
+  visibility/redundant-private-delegate: error
+
+  tests/bundled-exception-cases: error
+  tests/duplicate-test-double: error
+  tests/echoed-expectation: error
+  tests/elapsed-time-assertion: error
+  tests/excess-patches: {severity: error, max: 2}
+  tests/fixture-shadowing: error
+  tests/independent-case-loop: {severity: error, exception_loops: true}
+  tests/inline-cleanup: error
+  tests/missing-await-assertion: error
+  tests/missing-case-id: {severity: error, max_string_length: 100}
+  tests/missing-mock-spec: error
+  tests/missing-outcome-check: error
+  tests/missing-skip-reason: error
+  tests/nondeterministic-data: error
+  tests/opaque-assertion: error
+  tests/parameter-dependent-branch: {severity: error, expected_values: true}
+  tests/private-access: error
+  tests/real-time-wait: error
+  tests/redundant-parametrization: error
+  tests/string-patch-target: error
+  tests/stubbed-subject: error
+  tests/unbounded-wait: {severity: error, polling_loops: true}
+  tests/vacuous-assertion: error
+
+  docs/excess-instruction-words: {severity: error, max: 230}
+
+  meta/missing-rule-policy: error
+  meta/missing-suppression-reason: error
+  meta/missing-tool-suppression-reason: error
+  meta/resolved-debt: error
+  meta/uncovered-package-facade: error
+  meta/unused-allowance: error
+  meta/unused-suppression: error
+
+ignore:
+  - rule: pydantic/prefer-model
+    modules:
+      - vocalbin.cartesia.tts.models
+      - vocalbin.deepgram.stt.streaming
+      - vocalbin.piper.tts.models
+    reason: >-
+      These TypedDicts are unpacked with ** into SDK calls, which a Pydantic model
+      does not support.
+  - rule: typing/untyped-dict-return
+    modules: [vocalbin.deepgram.tts.models]
+    reason: >-
+      The mappings are keyword arguments for speak.v1 and speak.v2, which accept
+      different keywords, so one record type fits neither call.
+  - rule: complexity/duplicate-function
+    modules: [vocalbin.deepgram.stt.models, vocalbin.openai.realtime.models]
+    reason: >-
+      The realtime package must not import the core, so it cannot share a language
+      validator with Deepgram.
+  - rule: pydantic/forbidden-settings-default
+    modules: [vocalbin.piper.config]
+    reason: Without PIPER_CONFIG_PATH Piper reads the JSON file beside the model.
+  - rule: layout/forbidden-comment
+    modules: [vocalbin.cartesia.generated.voices]
+    reason: scripts/generate_voices.py writes the header that marks the file as generated.
+  - rule: layout/file-name-convention
+    paths: [.pre-commit-config.yaml]
+    reason: pre-commit reads its configuration only from this file name.

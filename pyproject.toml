@@ -34,18 +34,22 @@ deepgram = [
 
 [dependency-groups]
 dev = [
+    "house-policy",
     "mypy>=2.4.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
     "python-dotenv>=1.1.0",
     "ruff>=0.12.0",
-    "smelt-cli>=0.21,<0.22",
+    "smelt-cli==0.30.0",
     "soxr>=1.0,<2",
 ]
 release = [
     "twine>=7.0.0",
 ]
+
+[tool.uv.sources]
+house-policy = { git = "https://github.com/mathisarends/smelt", tag = "v0.30.0", subdirectory = "policies" }
 
 [build-system]
 requires = ["hatchling"]
@@ -73,10 +77,7 @@ target-version = "py313"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["B", "E", "F", "I", "RUF", "TID252", "UP"]
+select = ["B", "BLE001", "E", "F", "I", "RUF", "TID252", "UP"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
-
-[tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["TID252"]
