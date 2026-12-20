@@ -98,7 +98,7 @@ request is sent.
 | `Transcriber(**options)` | `options`, `stream()`, `await flush()`, `await stop()`, `async with` |
 | `Translator(target_language=..., **options)` | `options`, `stream()`, `await stop()`, `async with` |
 | `MicrophoneInput`, `AudioStreamInput` | audio sources for `audio_input=` |
-| `Provider` | builds the WebSocket URL and headers for `provider=` |
+| `OpenAIProvider` | builds the WebSocket URL and headers for `provider=` |
 
 Both sessions also accept `api_key=` and `safety_identifier=` in place of
 `provider=`.

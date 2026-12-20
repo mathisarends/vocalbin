@@ -7,7 +7,7 @@ Read the [vision](../../vision.md) for what belongs in the library and
 uv sync --all-extras
 uv run ruff check .
 uv run ruff format --check .
-uv run smelt check --fail-on warning
+uv run smelt check --strict-coverage --fail-on warning
 uv run mypy
 uv run pytest
 ```
@@ -24,8 +24,87 @@ copy with `uv run smelt skill install --force`.
 Keep provider SDKs out of the shared core, including through intermediate
 imports. Put public methods before their private helpers and make parameters
 after the third positional argument keyword-only. In async tests, bound waits
-for events and tasks so a stalled stream fails the test. CI treats Smelt
-warnings as failures.
+for events and tasks so a stalled stream fails the test. CI and the pre-commit
+hook treat Smelt warnings as failures. The policy extends the locked `house-policy`
+package; raise its tag and the `smelt-cli` pin in `pyproject.toml` together.
+
+## Provider behavior the code relies on
+
+These facts about services and SDKs explain code that looks unusual. Update them
+when a provider changes.
+
+### All providers
+
+- Credentials come from the process environment only. Loading a `.env` file is the
+  application's decision.
+- Cancelling an `asyncio.to_thread()` call does not stop the thread. A file that
+  opens after the cancellation still has to be closed.
+- `Stream.cancel()` interrupts the waiting consumer as `asyncio.timeout()` does. A
+  cancellation requested by anyone else still propagates.
+- `AudioFormat.sample_rate` is `None` when a provider does not document the rate of
+  a compressed codec.
+
+### OpenAI
+
+- The SDK rewinds a file-like request body through `seekable()`, `tell()` and
+  `seek()` before a retry. Older SDK versions iterate the body again instead.
+- The SDK encodes the form itself when the content type starts with lowercase
+  `multipart/form-data`. The upload sends `Multipart/form-data`, which is equivalent
+  for the server and leaves the already encoded body alone.
+
+### OpenAI realtime
+
+- Transcription and translation share one WebSocket protocol but name their messages
+  differently and end on different events. `RealtimeSessionSpec` holds those
+  differences as data. Sessions also emit lifecycle events that vocalbin drops.
+- A translation session closes once, so `session.closed` always ends the stream. A
+  transcription session also waits until every committed item is transcribed.
+- `input_audio_buffer.cleared` is the barrier after the final commit. Transcriptions
+  of committed items can complete out of order around it.
+- Server-side turn detection can commit the buffer before the final manual commit
+  arrives. The service then reports an empty commit, which is not a failure. The
+  final commit carries an event ID so that only this error is ignored.
+- Manual commits during turn detection can assign a different item ID. The first
+  committed item decides which turn a `single_turn` session follows.
+- A sender failure closes the socket, which wakes the receiver so that it can raise
+  the error.
+- SoXR's `LQ` filter is bandlimited and keeps little audio buffered, which suits live
+  input better than the higher qualities.
+
+### Cartesia
+
+- The SDK routes messages to one queue per context. Closing the socket only stops its
+  listener, so the receive iterator never ends. The stream also watches
+  `wait_closed()`.
+- The SDK unregisters a context after yielding its terminal message. The stream
+  therefore advances the iterator once more before it ends.
+
+### Deepgram
+
+- The SDK has no `close()`. The client owns the HTTP transport to close it.
+- A failed handshake reports the request headers, including the API key. The chained
+  SDK error is stripped of it before it can reach a traceback.
+- Message types that the SDK does not know arrive as plain dictionaries.
+- WebSocket options are query parameters, so numbers are sent as strings.
+- The `type` of a `TurnInfo` message would overwrite the type of the vocalbin event.
+- The SDK retries with the same request body, which HTTPX iterates again. The file is
+  rewound at the start of every iteration.
+- Binary audio frames carry no turn ID, so streams use a shared socket one at a time.
+- A response can arrive while `send_flush()` is still awaiting the socket, so a flush
+  counts as pending before it is sent.
+- Flux acknowledges `Flush` before all audio of the turn has arrived;
+  `SpeechMetadata` marks the end. Aura answers `Flushed` after the audio.
+- The SDK keeps its connection object after the peer closes the socket, so the socket
+  state is checked before reuse.
+- MP3 and AAC are always 22,050 Hz and Opus is 48,000 Hz. Deepgram rejects a sample
+  rate for them.
+
+### Piper
+
+- A stream announces its format before the model is loaded. The sample rate comes from
+  the JSON description beside the model.
+- Closing a stream shuts the buffer down before it joins the producer thread, because
+  the producer may be blocked on a full buffer.
 
 ## Maintain the docs
 

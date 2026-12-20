@@ -16,7 +16,8 @@ async with tts.stream(llm_phrases) as speech:
 ```
 
 `session()` is the duplex version for full control. Text goes in while audio comes
-out, and you decide when the provider synthesizes:
+out, and you decide when the provider synthesizes. Entering the session starts the
+request, so text is forwarded as soon as it is sent:
 
 ```python
 async with tts.session() as speech:
@@ -53,6 +54,9 @@ async with stt.listen(microphone_chunks) as turns:
 | `TurnEagerEnd` | the turn is probably over; a chance to prepare the reply early |
 | `TurnResume` | the user kept speaking after all; discard the prepared reply |
 | `TurnEnd` | the turn is over and the transcript is final |
+
+`transcript` is empty when a provider reports no text for an event. Every event has
+a `type` from `events.EventType`.
 
 Providers may extend these events with their own fields. Code written against
 `vocalbin.events` works unchanged.

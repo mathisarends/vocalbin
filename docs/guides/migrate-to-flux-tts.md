@@ -71,7 +71,7 @@ async def play_reply(client, phrases, player):
 ```
 
 `phrases` can be a string or an async iterable of text chunks. Keep spaces
-between successive phrases. Start with `flush_on="end"` for one response per
+between successive phrases. Start with `flush_on=FlushMode.END` for one response per
 Flux turn. Each flush ends the current turn, and audio can arrive before that
 flush. With `session()`, `flush()` lets your app end a turn and `finish()` ends
 text input. [Deepgram WebSocket migration guide](https://developers.deepgram.com/docs/flux-tts/migrating)

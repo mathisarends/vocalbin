@@ -15,10 +15,10 @@ Cartesia, Deepgram TTS and Piper implement `vocalbin.Connectable`. Call
 speech.
 
 ```python
-from vocalbin.deepgram import Client
+from vocalbin.deepgram import Client, FlushMode
 
 async with Client() as client:
-    tts = client.tts(flush_on="first_chunk")
+    tts = client.tts(flush_on=FlushMode.FIRST_CHUNK)
     await tts.connect()
     async with tts.stream(phrase_stream) as speech:
         async for chunk in speech:
@@ -54,16 +54,16 @@ generating, and on Deepgram's reused socket it delays the next turn.
 
 ## Choose when Deepgram flushes
 
-`flush_on="end"` synthesizes once all text has arrived. `"first_chunk"` flushes
-the first non-empty input chunk immediately, then flushes the rest at EOF.
-`"chunk"` flushes every non-empty input chunk. A single-chunk request sends only
-one flush in every mode. Set the policy on the handle or override it per
+`flush_on=FlushMode.END` synthesizes once all text has arrived.
+`FlushMode.FIRST_CHUNK` flushes the first non-empty input chunk immediately, then
+flushes the rest at EOF. `FlushMode.CHUNK` flushes every non-empty input chunk. A
+single-chunk request sends only one flush in every mode. Set the policy on the handle or override it per
 `stream()` call. `session()` ignores it and synthesizes exactly where `flush()`
 is called.
 
 An earlier flush does not guarantee lower TTFA: complete phrases can already
 trigger audio before EOF. In the [first live measurements](../benchmarks/2026-10-29-ttfa.md),
-`end` was faster than `first_chunk` for the tested phrase stream. Compare the
+`FlushMode.END` was faster than `FlushMode.FIRST_CHUNK` for the tested phrase stream. Compare the
 policies with your actual input instead of assuming the early-flush mode wins.
 
 Feed complete phrases to the early-flush modes. Sending one token at a time can
