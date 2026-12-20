@@ -1,6 +1,6 @@
-from .client import Client
-from .config import Config
-from .tts import TextToSpeech, TextToSpeechConfig, TextToSpeechOptions
+from vocalbin.piper.client import Client
+from vocalbin.piper.config import Config
+from vocalbin.piper.tts import TextToSpeech, TextToSpeechConfig, TextToSpeechOptions
 
 __all__ = [
     "Client",

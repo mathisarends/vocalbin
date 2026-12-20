@@ -13,6 +13,7 @@ from vocalbin.streams import Stream
 from vocalbin.tasks import stop_task
 
 if TYPE_CHECKING:
+    from cartesia import AsyncCartesia
     from cartesia.resources.stt.auto_finalize import (
         AsyncAutoFinalizeResourceConnection,
     )
@@ -46,10 +47,14 @@ class SpeechToText(
     ) -> Stream[events.Event]:
         return Stream(self._listen(self._resolve(overrides), audio))
 
+    @property
+    def _sdk(self) -> AsyncCartesia:
+        return self._client.sdk
+
     async def _listen(
         self, config: SpeechToTextConfig, audio: AsyncIterable[bytes]
     ) -> AsyncGenerator[events.Event]:
-        manager = self._client.sdk.stt.auto_finalize.websocket(
+        manager = self._sdk.stt.auto_finalize.websocket(
             **config.model_dump(exclude_none=True, mode="json", by_alias=True)
         )
 

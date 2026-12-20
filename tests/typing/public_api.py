@@ -19,7 +19,6 @@ from vocalbin import (
     openai,
     piper,
 )
-from vocalbin.openai import realtime
 
 
 async def speech_calls(
@@ -75,17 +74,21 @@ def openai_handles_are_ports(
     return tts, stt
 
 
-def realtime_calls(provider: realtime.Provider) -> None:
-    transcriber = realtime.Transcriber(
+def realtime_calls(provider: openai.realtime.OpenAIProvider) -> None:
+    transcriber = openai.realtime.Transcriber(
         model="gpt-4o-transcribe",
-        turn_detection=realtime.SemanticVadConfig(eagerness="low"),
+        turn_detection=openai.realtime.SemanticVadConfig(eagerness="low"),
         provider=provider,
     )
-    assert_type(transcriber.stream(), AsyncIterator[realtime.events.TranscriptionEvent])
-    assert_type(transcriber.options, realtime.TranscriptionConfig)
-    translator = realtime.Translator(target_language="en", provider=provider)
-    assert_type(translator.stream(), AsyncIterator[realtime.events.TranslationEvent])
-    assert_type(translator.options, realtime.TranslationConfig)
+    assert_type(
+        transcriber.stream(), AsyncIterator[openai.realtime.events.TranscriptionEvent]
+    )
+    assert_type(transcriber.options, openai.realtime.TranscriptionConfig)
+    translator = openai.realtime.Translator(target_language="en", provider=provider)
+    assert_type(
+        translator.stream(), AsyncIterator[openai.realtime.events.TranslationEvent]
+    )
+    assert_type(translator.options, openai.realtime.TranslationConfig)
 
 
 def openai_streaming_stt_calls(audio: AsyncIterable[bytes]) -> None:
@@ -139,7 +142,7 @@ def piper_client_calls(client: piper.Client) -> tuple[TextToSpeech, Connectable]
 
 
 def microphone_calls() -> None:
-    microphone = realtime.MicrophoneInput(chunk_duration_ms=40)
+    microphone = openai.realtime.MicrophoneInput(chunk_duration_ms=40)
     assert_type(microphone.chunk_size, int)
     assert_type(microphone.chunk_duration_ms, float)
 
@@ -161,11 +164,10 @@ def deepgram_preconnect(tts: deepgram.TextToSpeech) -> Connectable:
 async def deepgram_client_calls(
     client: deepgram.Client, text: AsyncIterable[str], audio: AsyncIterable[bytes]
 ) -> None:
-    tts = client.tts(flush_on="chunk")
+    tts = client.tts(flush_on=deepgram.FlushMode.CHUNK)
     assert_type(tts, deepgram.TextToSpeech)
     assert_type(tts.with_options(model="aura-2-luna-en"), deepgram.TextToSpeech)
-    mode: deepgram.FlushMode = "first_chunk"
-    async for chunk in tts.stream(text, flush_on=mode):
+    async for chunk in tts.stream(text, flush_on=deepgram.FlushMode.FIRST_CHUNK):
         assert_type(chunk, bytes)
     assert_type(tts.session(sample_rate=16000), SpeechSession)
     nova = client.stt(language="de")

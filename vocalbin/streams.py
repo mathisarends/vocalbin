@@ -16,12 +16,6 @@ FLUSH = Flush.NOW
 
 
 class Stream[T]:
-    """An async iterator that releases its provider resources deterministically.
-
-    Leaving ``async with`` or calling ``cancel()`` ends the request at once;
-    plain iteration also works and cleans up when the stream is exhausted.
-    """
-
     def __init__(self, source: AsyncGenerator[T]) -> None:
         self._source = source
         self._cancelled = False
@@ -53,13 +47,7 @@ class Stream[T]:
                 raise asyncio.CancelledError
             return item
         except asyncio.CancelledError:
-            # cancel() interrupts the waiting consumer the way asyncio.timeout()
-            # does; a cancellation requested by anyone else still propagates.
-            if (
-                self._interrupted
-                and task is not None
-                and task.uncancel() <= self._cancelling
-            ):
+            if self._consume_own_interrupt(task):
                 raise StopAsyncIteration from None
             raise
         finally:
@@ -77,16 +65,6 @@ class Stream[T]:
     ) -> None:
         await self.aclose()
 
-    def cancel(self) -> None:
-        """Stop the stream from any task, discarding output not yet consumed."""
-        if self._cancelled:
-            return
-        self._cancelled = True
-        self._interrupt()
-        if self._started:
-            self._closing = asyncio.create_task(self._close_source())
-            self._closing.add_done_callback(_retrieve_close_error)
-
     async def aclose(self) -> None:
         if not self._idle.is_set():
             self.cancel()
@@ -100,12 +78,28 @@ class Stream[T]:
         else:
             await asyncio.shield(self._closing)
 
+    def cancel(self) -> None:
+        if self._cancelled:
+            return
+        self._cancelled = True
+        self._interrupt()
+        if self._started:
+            self._closing = asyncio.create_task(self._close_source())
+            self._closing.add_done_callback(_mark_failure_retrieved)
+
     def _interrupt(self) -> None:
         consumer = self._consumer
         if consumer is not None:
             self._interrupted = True
             self._cancelling = consumer.cancelling()
             consumer.cancel()
+
+    def _consume_own_interrupt(self, task: asyncio.Task[Any] | None) -> bool:
+        return (
+            self._interrupted
+            and task is not None
+            and task.uncancel() <= self._cancelling
+        )
 
     async def _close_source(self) -> None:
         await self._idle.wait()
@@ -125,12 +119,6 @@ class SpeechStream(Stream[bytes]):
 
 
 class SpeechSession(SpeechStream):
-    """A duplex synthesis request: text goes in while audio comes out.
-
-    Entering the session starts the request, so text is forwarded as soon as it
-    is sent instead of when the first audio chunk is awaited.
-    """
-
     def __init__(
         self,
         synthesize: Callable[[AsyncIterator[str | Flush]], AsyncGenerator[bytes]],
@@ -149,11 +137,9 @@ class SpeechSession(SpeechStream):
         self._put(text)
 
     async def flush(self) -> None:
-        """Ask the provider to synthesize the text sent so far."""
         self._put(FLUSH)
 
     async def finish(self) -> None:
-        """Signal the end of the text; audio keeps arriving until it is drained."""
         if not self._finished:
             self._finished = True
             self._input.put_nowait(None)
@@ -199,12 +185,10 @@ class SpeechSession(SpeechStream):
         ahead = self._ahead
         if ahead is not None:
             await asyncio.wait({ahead})
-            if not ahead.cancelled():
-                # Marks a failure nobody awaited as retrieved.
-                ahead.exception()
+            _mark_failure_retrieved(ahead)
         await super()._close_source()
 
 
-def _retrieve_close_error(task: asyncio.Task[None]) -> None:
+def _mark_failure_retrieved(future: asyncio.Future[Any]) -> None:
     with suppress(asyncio.CancelledError):
-        task.exception()
+        future.exception()

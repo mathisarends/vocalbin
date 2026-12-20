@@ -1,5 +1,3 @@
-"""Runs the adapters through the real SDK, which the fakes cannot vouch for."""
-
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -16,10 +14,11 @@ from vocalbin import (
     Encoding,
     SpeechToTextError,
     TextToSpeechError,
+    deepgram,
 )
-from vocalbin.deepgram import Client, events
+from vocalbin.deepgram import Client
 
-deepgram = pytest.importorskip("deepgram")
+deepgram_sdk = pytest.importorskip("deepgram")
 websockets_server = pytest.importorskip("websockets.asyncio.server")
 
 type Handler = Callable[[Any], Awaitable[None]]
@@ -30,10 +29,10 @@ async def deepgram_server(handler: Handler) -> AsyncIterator[Client]:
     async with websockets_server.serve(handler, "127.0.0.1", 0) as server:
         host, port = next(iter(server.sockets)).getsockname()
         url = f"ws://{host}:{port}"
-        environment = deepgram.DeepgramClientEnvironment(
+        environment = deepgram_sdk.DeepgramClientEnvironment(
             base=url, production=url, agent=url, agent_rest=url
         )
-        sdk = deepgram.AsyncDeepgramClient(api_key="test", environment=environment)
+        sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", environment=environment)
         async with Client(sdk_client=sdk) as client:
             yield client
 
@@ -95,11 +94,13 @@ async def test_deepgram_sdk_carries_a_flux_conversation() -> None:
         {"type": "CloseStream"},
     ]
     assert connected.request_id == "id"
-    assert warning == events.StreamWarning(
+    assert warning == deepgram.events.StreamWarning(
         request_id="id", code="SLOW", description="Audio is late"
     )
-    assert isinstance(turn, events.TurnEnd)
-    assert turn.words == [events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)]
+    assert isinstance(turn, deepgram.events.TurnEnd)
+    assert turn.words == [
+        deepgram.events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)
+    ]
     assert turn.languages == ["de"]
     assert turn.languages_hinted == ["de", "en"]
 
@@ -288,7 +289,7 @@ async def test_deepgram_sdk_uses_flux_batch_for_generate() -> None:
         return httpx.Response(200, content=b"wav")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        sdk = deepgram.AsyncDeepgramClient(api_key="test", httpx_client=http)
+        sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", httpx_client=http)
         async with Client(sdk_client=sdk) as client:
             audio = await client.tts(
                 model="flux-haley-en", normalize_volume=False
@@ -348,7 +349,7 @@ async def test_deepgram_sdk_transport_timeouts_use_speech_errors() -> None:
         raise httpx.ReadTimeout("Read timed out", request=request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as http:
-        sdk = deepgram.AsyncDeepgramClient(api_key="test", httpx_client=http)
+        sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", httpx_client=http)
         async with Client(sdk_client=sdk) as client:
             with pytest.raises(TextToSpeechError, match="Read timed out") as tts_error:
                 await client.tts().generate("Hello")

@@ -1,12 +1,12 @@
-from . import events
-from .audio import Audio, AudioFormat, Container, Encoding
-from .errors import (
+from vocalbin import events
+from vocalbin.audio import Audio, AudioFormat, Container, Encoding
+from vocalbin.errors import (
     ProviderError,
     SpeechToTextError,
     TextToSpeechError,
     VocalbinError,
 )
-from .ports import (
+from vocalbin.ports import (
     AsyncClosable,
     Connectable,
     IncrementalTextToSpeech,
@@ -14,8 +14,8 @@ from .ports import (
     StreamingSpeechToText,
     TextToSpeech,
 )
-from .streams import SpeechSession, SpeechStream, Stream
-from .transcript import Transcript
+from vocalbin.streams import SpeechSession, SpeechStream, Stream
+from vocalbin.transcript import Transcript
 
 __all__ = [
     "AsyncClosable",

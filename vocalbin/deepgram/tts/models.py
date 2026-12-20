@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Any, Literal, Self, TypedDict
+from typing import Any, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -12,7 +12,11 @@ from pydantic import (
 
 from vocalbin.audio import AudioFormat, Container, Encoding
 
-type FlushMode = Literal["end", "first_chunk", "chunk"]
+
+class FlushMode(StrEnum):
+    END = "end"
+    FIRST_CHUNK = "first_chunk"
+    CHUNK = "chunk"
 
 
 class TextToSpeechModel(StrEnum):
@@ -101,7 +105,6 @@ _DEFAULT_SAMPLE_RATES = {
     AudioEncoding.FLAC: 48000,
 }
 
-# Deepgram does not accept a sample rate for these codecs and documents these.
 _FIXED_SAMPLE_RATES = {
     AudioEncoding.MP3: 22050,
     AudioEncoding.AAC: 22050,
@@ -139,7 +142,7 @@ class TextToSpeechConfig(BaseModel):
     container: AudioContainer | None = None
     sample_rate: int | None = Field(default=None, gt=0, validate_default=True)
     bit_rate: int | None = Field(default=None, gt=0)
-    flush_on: FlushMode = "end"
+    flush_on: FlushMode = FlushMode.END
     speed: float | None = Field(default=None, ge=0.5, le=1.5, multiple_of=0.05)
     expressivity: int | None = Field(default=None, ge=-2, le=2)
     normalize_volume: bool | None = None
@@ -216,7 +219,6 @@ class TextToSpeechConfig(BaseModel):
 
     @property
     def audio_format(self) -> AudioFormat:
-        """The audio generate() returns, including the container Deepgram adds."""
         container: Container | None = None
         if self.container is None:
             if self.encoding in _WAV_ENCODINGS:
@@ -233,7 +235,6 @@ class TextToSpeechConfig(BaseModel):
 
     @property
     def stream_format(self) -> AudioFormat:
-        """The headerless audio stream() and session() yield."""
         return AudioFormat(_ENCODINGS[self.encoding], self.sample_rate)
 
     def request_params(self) -> dict[str, Any]:

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from enum import StrEnum
 from typing import Final, Literal, Required, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -32,17 +33,22 @@ type TranslationLanguage = Literal[
 type VadEagerness = Literal["low", "medium", "high", "auto"]
 
 
+class TurnDetectionType(StrEnum):
+    SEMANTIC_VAD = "semantic_vad"
+    SERVER_VAD = "server_vad"
+
+
 class SemanticVadConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    type: Literal["semantic_vad"] = "semantic_vad"
+    type: Literal[TurnDetectionType.SEMANTIC_VAD] = TurnDetectionType.SEMANTIC_VAD
     eagerness: VadEagerness = "medium"
 
 
 class ServerVadConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    type: Literal["server_vad"] = "server_vad"
+    type: Literal[TurnDetectionType.SERVER_VAD] = TurnDetectionType.SERVER_VAD
     threshold: float = Field(default=0.5, ge=0, le=1)
     prefix_padding_ms: int = Field(default=300, ge=0)
     silence_duration_ms: int = Field(default=500, ge=0)

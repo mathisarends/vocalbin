@@ -1,5 +1,5 @@
-from .client import SpeechToText
-from .models import (
+from vocalbin.cartesia.stt.client import SpeechToText
+from vocalbin.cartesia.stt.models import (
     SpeechToTextConfig,
     SpeechToTextEncoding,
     SpeechToTextModel,

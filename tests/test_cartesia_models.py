@@ -56,7 +56,7 @@ def test_cartesia_config_serializes_optional_parameters() -> None:
         volume=0.8,
         pronunciation_dict_id="dictionary-id",
         max_buffer_delay_ms=50,
-        timeout=3,
+        timeout_seconds=3,
     )
 
     assert config.language == "de"
@@ -118,12 +118,12 @@ def test_cartesia_optional_values_accept_none() -> None:
 @pytest.mark.parametrize(
     "values",
     [
-        {"speed": 0.59},
-        {"volume": 2.01},
-        {"generation_config": {"speed": 1.0}},
-        {"max_buffer_delay_ms": -1},
-        {"timeout": 0},
-        {"unknown": True},
+        pytest.param({"speed": 0.59}, id="slow-speed"),
+        pytest.param({"volume": 2.01}, id="loud-volume"),
+        pytest.param({"generation_config": {"speed": 1.0}}, id="wire-field"),
+        pytest.param({"max_buffer_delay_ms": -1}, id="negative-delay"),
+        pytest.param({"timeout_seconds": 0}, id="zero-timeout"),
+        pytest.param({"unknown": True}, id="unknown-field"),
     ],
 )
 def test_cartesia_config_rejects_invalid_values(values: dict[str, object]) -> None:
@@ -152,4 +152,4 @@ def test_cartesia_config_is_immutable() -> None:
     config = TextToSpeechConfig(voice_id="voice-id")
 
     with pytest.raises(ValidationError, match="frozen"):
-        config.speed = 1.2  # type: ignore[misc]
+        config.speed = 1.2  # type: ignore[misc]  # -- The test assigns to a frozen field.

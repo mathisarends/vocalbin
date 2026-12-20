@@ -1,6 +1,6 @@
 import asyncio
-import builtins
 import json
+import sys
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -25,8 +25,6 @@ from vocalbin.cartesia import (
     TextToSpeechOptions,
     WavOutputFormat,
 )
-from vocalbin.cartesia import client as cartesia_client
-from vocalbin.cartesia import errors as cartesia_errors
 from vocalbin.tasks import stop_task
 
 
@@ -268,11 +266,11 @@ async def test_cartesia_stream_yields_audio_and_reuses_websocket() -> None:
     sdk = FakeSdk([first, second])
     tts = client_for(sdk).tts(voice_id="voice-id", max_buffer_delay_ms=100)
 
-    speech = tts.stream("Hallo", timeout=3)
+    speech = tts.stream("Hallo", timeout_seconds=3)
     assert isinstance(speech, SpeechStream)
     assert speech.format == AudioFormat(Encoding.PCM_S16LE, 24000)
     assert await collect(speech) == [b"one"]
-    assert (await tts.stream("Hallo", timeout=3).read()).data == b"two"
+    assert (await tts.stream("Hallo", timeout_seconds=3).read()).data == b"two"
 
     assert first.pushed == ["Hallo"]
     assert first.finished
@@ -439,7 +437,7 @@ async def test_cartesia_stream_propagates_sender_errors() -> None:
 
 
 async def test_cartesia_sdk_failures_are_raised_as_vocalbin_errors(
-    cartesia_error: Any,
+    monkeypatch: pytest.MonkeyPatch, cartesia_error: Any
 ) -> None:
     failure = cartesia_error("lost")
     sdk = FakeSdk([FakeContext([], push_error=failure)])
@@ -447,7 +445,7 @@ async def test_cartesia_sdk_failures_are_raised_as_vocalbin_errors(
     async def fail(**kwargs: Any) -> FakeBinaryResponse:
         raise cartesia_error("")
 
-    sdk.tts.generate = fail  # type: ignore[method-assign]
+    monkeypatch.setattr(sdk.tts, "generate", fail)
     tts = client_for(sdk).tts(voice_id="voice-id")
 
     with pytest.raises(TextToSpeechError, match="lost") as streamed:
@@ -475,33 +473,28 @@ async def test_cartesia_connect_failures_are_raised_as_vocalbin_errors(
         await client_for(sdk).connect()
 
 
-def test_cartesia_errors_pass_through_without_the_optional_sdk(
+async def test_cartesia_errors_pass_through_without_the_optional_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    original_import = builtins.__import__
+    async def fail(**kwargs: Any) -> FakeBinaryResponse:
+        raise RuntimeError("untouched")
 
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "cartesia":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
+    sdk = FakeSdk()
+    monkeypatch.setattr(sdk.tts, "generate", fail)
+    monkeypatch.setitem(sys.modules, "cartesia", None)
 
     with pytest.raises(RuntimeError, match="untouched"):
-        with cartesia_errors.translate_errors(TextToSpeechError):
-            raise RuntimeError("untouched")
+        await client_for(sdk).tts(voice_id="voice-id").generate("Hallo")
 
 
 async def test_cartesia_connection_initialization_is_concurrency_safe() -> None:
     sdk = FakeSdk()
     client = client_for(sdk)
 
-    first, second = await asyncio.gather(
-        client._open_tts_socket(), client._open_tts_socket()
-    )
+    await asyncio.gather(client.connect(), client.connect())
 
-    assert first is second
     assert sdk.tts.websocket_calls == 1
+    assert sdk.tts.manager.entered == 1
 
 
 async def test_cartesia_context_manager_closes_owned_resources(
@@ -511,11 +504,13 @@ async def test_cartesia_context_manager_closes_owned_resources(
     sdk = FakeSdk([context])
     monkeypatch.setenv("CARTESIA_API_KEY", "environment-key")
 
-    def create_sdk_client(api_key: str) -> Any:
+    def create_sdk_client(*, api_key: str) -> Any:
         assert api_key == "environment-key"
         return sdk
 
-    monkeypatch.setattr(cartesia_client, "_create_sdk_client", create_sdk_client)
+    monkeypatch.setitem(
+        sys.modules, "cartesia", SimpleNamespace(AsyncCartesia=create_sdk_client)
+    )
 
     async with Client() as client:
         assert client.sdk is sdk
@@ -539,32 +534,20 @@ def test_cartesia_api_key_and_sdk_client_are_mutually_exclusive() -> None:
         Client(api_key="key", sdk_client=cast(Any, FakeSdk()))
 
 
-def test_create_sdk_client_uses_official_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    original_import = builtins.__import__
-
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "cartesia":
-            return SimpleNamespace(
-                AsyncCartesia=lambda *, api_key: SimpleNamespace(api_key=api_key)
-            )
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
+def test_cartesia_client_uses_the_official_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        sys.modules, "cartesia", SimpleNamespace(AsyncCartesia=SimpleNamespace)
+    )
 
     assert Client(api_key="key").sdk.api_key == "key"
 
 
-def test_create_sdk_client_explains_missing_optional_dependency(
+def test_cartesia_client_explains_the_missing_optional_dependency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    original_import = builtins.__import__
-
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "cartesia":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
+    monkeypatch.setitem(sys.modules, "cartesia", None)
 
     with pytest.raises(ImportError, match=r"vocalbin\[cartesia\]"):
         Client(api_key="key")
@@ -590,12 +573,12 @@ async def test_cartesia_overrides_inherit_handle_options() -> None:
     assert call["language"] == "de"
     assert call["generation_config"] == {"emotion": "calm", "speed": 1.1, "volume": 1.2}
 
-    await collect(tts.stream("Hallo", timeout=2.0))
+    await collect(tts.stream("Hallo", timeout_seconds=2.0))
     assert sdk.connection.calls[0]["language"] == "de"
     assert sdk.connection.calls[0]["voice"]["id"] == "voice-id"
     assert sdk.connection.calls[0]["timeout"] == 2.0
     assert tts.options.speed is None
-    assert tts.options.timeout is None
+    assert tts.options.timeout_seconds is None
 
 
 async def test_cartesia_none_clears_inherited_options() -> None:
@@ -694,7 +677,23 @@ async def test_cartesia_audio_property_read_once() -> None:
         assert chunk.reads == 1
 
 
-async def test_cartesia_sdk_context_cleanup_and_disconnect_on_local_wire() -> None:
+class RecordingConnectionManager:
+    def __init__(self, manager: Any, connections: list[Any]) -> None:
+        self.manager = manager
+        self.connections = connections
+
+    async def __aenter__(self) -> Any:
+        connection = await self.manager.__aenter__()
+        self.connections.append(connection)
+        return connection
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.manager.__aexit__(*args)
+
+
+async def test_cartesia_sdk_context_cleanup_and_disconnect_on_local_wire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     cartesia = pytest.importorskip("cartesia")
     websockets = pytest.importorskip("websockets.asyncio.server")
     flushes: list[dict[str, Any]] = []
@@ -736,8 +735,15 @@ async def test_cartesia_sdk_context_cleanup_and_disconnect_on_local_wire() -> No
             Client(sdk_client=sdk) as client,
             asyncio.timeout(10),
         ):
+            connections: list[Any] = []
+            connect = sdk.tts.websocket_connect
+            monkeypatch.setattr(
+                sdk.tts,
+                "websocket_connect",
+                lambda: RecordingConnectionManager(connect(), connections),
+            )
             tts = client.tts(voice_id="test")
-            connection = await client._open_tts_socket()
+            await client.connect()
             for _ in range(20):
                 await collect(tts.stream("hello"))
             async with tts.session() as session:
@@ -749,14 +755,14 @@ async def test_cartesia_sdk_context_cleanup_and_disconnect_on_local_wire() -> No
             assert flushes[0]["continue"] is True
             with pytest.raises(TextToSpeechError, match="invalid voice"):
                 await collect(tts.stream("error"))
-            assert connection._context_queues == {}
+            assert connections[0]._context_queues == {}
             with pytest.raises(TextToSpeechError, match="disconnected"):
                 await collect(tts.stream("drop"))
             assert await collect(tts.stream("again")) == []
-            connection = await client._open_tts_socket()
-            stream = tts.stream("finish", timeout=2)
+            assert len(connections) == 2
+            stream = tts.stream("finish", timeout_seconds=2)
             assert await anext(stream) == b"a"
-            await connection._connection.wait_closed()
+            await connections[1]._connection.wait_closed()
             assert await anext(stream, None) is None
 
 

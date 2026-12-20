@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
-from typing import TYPE_CHECKING, Any, Self, Unpack
+from typing import TYPE_CHECKING, Any, Required, Self, TypedDict, Unpack, cast
 
 from vocalbin import events, ports
 from vocalbin.deepgram import events as deepgram_events
@@ -17,6 +17,7 @@ from vocalbin.streams import Stream
 from vocalbin.tasks import stop_task
 
 if TYPE_CHECKING:
+    from deepgram import AsyncDeepgramClient
     from deepgram.listen.v2.socket_client import (
         AsyncV2SocketClient,
         V2SocketClientResponse,
@@ -31,6 +32,17 @@ _TURN_EVENTS: dict[str, type[events.TurnEvent]] = {
     "TurnResumed": deepgram_events.TurnResume,
     "EndOfTurn": deepgram_events.TurnEnd,
 }
+
+
+class _ListenQuery(TypedDict, total=False):
+    model: Required[str]
+    encoding: str
+    sample_rate: str
+    keyterm: list[str]
+    language_hint: list[str]
+    eot_threshold: str
+    eager_eot_threshold: str
+    eot_timeout_ms: str
 
 
 class StreamingSpeechToText(
@@ -52,12 +64,16 @@ class StreamingSpeechToText(
     ) -> Stream[events.Event]:
         return Stream(self._listen(self._resolve(overrides), audio))
 
+    @property
+    def _sdk(self) -> AsyncDeepgramClient:
+        return self._client.sdk
+
     async def _listen(
         self, config: StreamingSpeechToTextConfig, audio: AsyncIterable[bytes]
     ) -> AsyncGenerator[events.Event]:
         with translate_errors(SpeechToTextError):
-            async with self._client.sdk.listen.v2.connect(
-                **_connect_params(config)
+            async with self._sdk.listen.v2.connect(
+                **_query_params(config)
             ) as connection:
                 sender = asyncio.create_task(_send_audio(connection, audio))
                 responses = connection.__aiter__()
@@ -105,19 +121,19 @@ async def _send_audio(
     await connection.send_close_stream()
 
 
-def _connect_params(config: StreamingSpeechToTextConfig) -> dict[str, Any]:
-    # Deepgram sends every websocket option as a query string parameter.
+def _query_params(config: StreamingSpeechToTextConfig) -> _ListenQuery:
     params = config.model_dump(exclude_none=True, mode="json", by_alias=True)
-    return {
-        key: value if isinstance(value, list) else str(value)
-        for key, value in params.items()
-    }
+    query = {key: _query_value(value) for key, value in params.items()}
+    return cast(_ListenQuery, query)
+
+
+def _query_value(value: list[str] | str | float) -> list[str] | str:
+    return value if isinstance(value, list) else str(value)
 
 
 def _normalize_event(message: V2SocketClientResponse) -> events.Event:
     if isinstance(message, bytes):
         raise ValueError("Unsupported Deepgram STT binary message.")
-    # The SDK hands out message types it does not know as plain dictionaries.
     payload = message if isinstance(message, dict) else message.model_dump()
     message_type = payload.get("type")
     match message_type:
@@ -141,8 +157,9 @@ def _normalize_event(message: V2SocketClientResponse) -> events.Event:
                 raise ValueError(
                     f"Unsupported Deepgram STT turn event: {payload['event']}"
                 )
-            # The wire discriminator would overwrite the event's own type.
-            del payload["type"]
-            return turn_event.model_validate(payload)
+            fields_without_wire_type = {
+                key: value for key, value in payload.items() if key != "type"
+            }
+            return turn_event.model_validate(fields_without_wire_type)
         case _:
             raise ValueError(f"Unsupported Deepgram STT message type: {message_type}")

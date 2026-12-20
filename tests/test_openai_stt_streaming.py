@@ -8,18 +8,18 @@ from typing import Any
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
-from vocalbin import events, openai
-from vocalbin.errors import SpeechToTextError
-from vocalbin.openai.realtime import Provider, SemanticVadConfig
+from vocalbin import SpeechToTextError, events, openai
 
 
 @asynccontextmanager
 async def local_provider(
     handler: Callable[[ServerConnection], Awaitable[None]],
-) -> AsyncGenerator[Provider]:
+) -> AsyncGenerator[openai.realtime.OpenAIProvider]:
     async with asyncio.timeout(5), serve(handler, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        yield Provider("test-key", base_url=f"ws://127.0.0.1:{port}")
+        yield openai.realtime.OpenAIProvider(
+            "test-key", base_url=f"ws://127.0.0.1:{port}"
+        )
 
 
 async def send(connection: ServerConnection, kind: str, **fields: Any) -> None:
@@ -88,7 +88,7 @@ async def test_openai_streaming_stt_completes_one_turn_from_live_16khz_audio() -
         stt = openai.StreamingSpeechToText(
             sample_rate=16000,
             language="de",
-            turn_detection=SemanticVadConfig(eagerness="auto"),
+            turn_detection=openai.realtime.SemanticVadConfig(eagerness="auto"),
             prompt="Default context.",
             provider=provider,
         )

@@ -44,12 +44,10 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
                 if not audio:
                     raise ValueError("audio must not be empty")
                 upload_name = filename if filename is not None else "utterance.wav"
-                result = cast(
-                    TranscriptionResult,
-                    await sdk.audio.transcriptions.create(
-                        file=(upload_name, audio), **params
-                    ),
+                response = await sdk.audio.transcriptions.create(
+                    file=(upload_name, audio), **params
                 )
+                result = cast(TranscriptionResult, response)
             else:
                 result = await transcribe_file(
                     sdk,

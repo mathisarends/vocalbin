@@ -1,5 +1,5 @@
-from .client import TextToSpeech
-from .models import (
+from vocalbin.deepgram.tts.client import TextToSpeech
+from vocalbin.deepgram.tts.models import (
     AudioContainer,
     AudioEncoding,
     FlushMode,

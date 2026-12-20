@@ -28,13 +28,7 @@ def _translate(exc: Any, error_type: type[ProviderError]) -> ProviderError:
         return error_type(str(exc) or type(exc).__name__, provider="deepgram")
 
     headers: dict[str, str] = exc.headers or {}
-    # A failed handshake reports the request headers, API key included. Dropping
-    # it keeps the key out of tracebacks that print the chained SDK error.
-    exc.headers = {
-        name: value
-        for name, value in headers.items()
-        if name.lower() != "authorization"
-    }
+    exc.headers = _without_api_key(headers)
     body = exc.body
     details: dict[str, Any] = body if isinstance(body, dict) else {}
     message = (
@@ -52,3 +46,11 @@ def _translate(exc: Any, error_type: type[ProviderError]) -> ProviderError:
         status_code=exc.status_code,
         request_id=details.get("request_id") or next(iter(request_ids), None),
     )
+
+
+def _without_api_key(headers: dict[str, str]) -> dict[str, str]:
+    return {
+        name: value
+        for name, value in headers.items()
+        if name.lower() != "authorization"
+    }

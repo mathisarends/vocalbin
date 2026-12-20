@@ -45,14 +45,14 @@ the real API.
 
 These follow [`AGENTS.md`](AGENTS.md):
 
-- Use relative imports for package re-exports in `__init__.py`; use absolute
-  imports everywhere else.
+- Use absolute imports everywhere, including package re-exports in `__init__.py`.
 - Model provider interfaces with `ABC` and `@abstractmethod`, not `Protocol`.
   Keep the provider ports beside the models they describe: speech ports in
   `vocalbin/ports.py`, realtime ports in `vocalbin/openai/realtime/ports.py`.
-- Avoid comments and docstrings that merely restate the code. Add a comment only
-  when it explains a non-obvious reason, constraint or tradeoff.
-- Validate model capabilities up front (see `vocalbin/openai/models.py`) and keep
+- Do not write comments; keep docstrings to ports and other ABCs. Put a non-obvious
+  reason into a name, a test name or the
+  [provider notes](docs/contributing/development.md#provider-behavior-the-code-relies-on).
+- Validate model capabilities up front (see `vocalbin/openai/stt/models.py`) and keep
   raw provider data available on responses rather than discarding it.
 
 ## Pull requests
@@ -64,7 +64,8 @@ These follow [`AGENTS.md`](AGENTS.md):
   voice, format or parameter. The [`README.md`](README.md) shows only the idea and
   the core API; see
   [development](docs/contributing/development.md#maintain-the-docs).
-- Make sure `uv run pytest` passes before submitting.
+- Make sure `uv run pytest` and
+  `uv run smelt check --strict-coverage --fail-on warning` pass before submitting.
 
 A pull request that widens the project's scope only because the implementation is
 technically possible here should be declined or split, as described in

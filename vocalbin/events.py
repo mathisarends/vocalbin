@@ -1,6 +1,17 @@
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+
+class EventType(StrEnum):
+    CONNECTED = "connected"
+    TURN_START = "turn.start"
+    TURN_UPDATE = "turn.update"
+    TURN_EAGER_END = "turn.eager_end"
+    TURN_RESUME = "turn.resume"
+    TURN_END = "turn.end"
+    WARNING = "warning"
 
 
 class Event(BaseModel):
@@ -10,29 +21,28 @@ class Event(BaseModel):
 
 
 class Connected(Event):
-    type: Literal["connected"] = "connected"
+    type: Literal[EventType.CONNECTED] = EventType.CONNECTED
 
 
 class TurnEvent(Event):
-    # Providers that report no text for an event leave the transcript empty.
     transcript: str = ""
 
 
 class TurnStart(TurnEvent):
-    type: Literal["turn.start"] = "turn.start"
+    type: Literal[EventType.TURN_START] = EventType.TURN_START
 
 
 class TurnUpdate(TurnEvent):
-    type: Literal["turn.update"] = "turn.update"
+    type: Literal[EventType.TURN_UPDATE] = EventType.TURN_UPDATE
 
 
 class TurnEagerEnd(TurnEvent):
-    type: Literal["turn.eager_end"] = "turn.eager_end"
+    type: Literal[EventType.TURN_EAGER_END] = EventType.TURN_EAGER_END
 
 
 class TurnResume(TurnEvent):
-    type: Literal["turn.resume"] = "turn.resume"
+    type: Literal[EventType.TURN_RESUME] = EventType.TURN_RESUME
 
 
 class TurnEnd(TurnEvent):
-    type: Literal["turn.end"] = "turn.end"
+    type: Literal[EventType.TURN_END] = EventType.TURN_END

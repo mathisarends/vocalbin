@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -12,8 +13,6 @@ from vocalbin.cartesia import (
     SpeechToTextEncoding,
     SpeechToTextOptions,
 )
-from vocalbin.cartesia import client as cartesia_client
-from vocalbin.cartesia.stt import client as cartesia_stt_clients
 
 
 class FakeConnection:
@@ -287,7 +286,9 @@ async def test_cartesia_stt_closes_the_client_it_owns(
 ) -> None:
     sdk = FakeSdk(FakeConnection([]))
     monkeypatch.setenv("CARTESIA_API_KEY", "environment-key")
-    monkeypatch.setattr(cartesia_client, "_create_sdk_client", lambda api_key: sdk)
+    monkeypatch.setitem(
+        sys.modules, "cartesia", SimpleNamespace(AsyncCartesia=lambda *, api_key: sdk)
+    )
 
     async with Client() as client:
         await collect(client.stt().listen(audio_stream(b"audio")))
@@ -295,6 +296,9 @@ async def test_cartesia_stt_closes_the_client_it_owns(
     assert sdk.closed
 
 
-def test_cartesia_stt_rejects_unknown_provider_event() -> None:
+async def test_cartesia_stt_rejects_unknown_provider_event() -> None:
+    connection = FakeConnection([event("future.event")])
+    stt = client_for(FakeSdk(connection)).stt()
+
     with pytest.raises(ValueError, match="Unsupported Cartesia STT event type"):
-        cartesia_stt_clients._normalize_event(cast(Any, event("future.event")))
+        await collect(stt.listen(audio_stream(b"audio")))

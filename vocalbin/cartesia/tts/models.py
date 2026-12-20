@@ -1,10 +1,17 @@
+from __future__ import annotations
+
 from enum import StrEnum
-from typing import Annotated, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Annotated, Literal, Required, TypedDict, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from vocalbin.audio import AudioFormat, Container, Encoding
 from vocalbin.cartesia.generated import Voice
+from vocalbin.text import normalize_iso_639_1
+
+if TYPE_CHECKING:
+    from cartesia.types import GenerationConfigParam, VoiceSpecifierParam
+    from cartesia.types.tts_generate_params import OutputFormat as CartesiaOutputFormat
 
 
 class TextToSpeechModel(StrEnum):
@@ -88,7 +95,16 @@ class TextToSpeechOptions(TypedDict, total=False):
     volume: float | None
     pronunciation_dict_id: str | None
     max_buffer_delay_ms: int | None
-    timeout: float | None
+    timeout_seconds: float | None
+
+
+class RequestParams(TypedDict, total=False):
+    model_id: Required[str]
+    voice: Required[VoiceSpecifierParam]
+    output_format: Required[CartesiaOutputFormat]
+    language: str
+    pronunciation_dict_id: str
+    generation_config: GenerationConfigParam
 
 
 class TextToSpeechConfig(BaseModel):
@@ -105,9 +121,8 @@ class TextToSpeechConfig(BaseModel):
     speed: float | None = Field(default=None, ge=0.6, le=1.5)
     volume: float | None = Field(default=None, ge=0.5, le=2.0)
     pronunciation_dict_id: str | None = None
-    # These two only shape WebSocket streaming and never reach generate().
     max_buffer_delay_ms: int | None = Field(default=None, ge=0)
-    timeout: float | None = Field(default=None, gt=0)
+    timeout_seconds: float | None = Field(default=None, gt=0)
 
     @field_validator("voice_id", "pronunciation_dict_id")
     @classmethod
@@ -126,18 +141,13 @@ class TextToSpeechConfig(BaseModel):
     @field_validator("language")
     @classmethod
     def language_must_be_iso_639_1(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip().lower()
-        if len(normalized) != 2 or not normalized.isalpha() or not normalized.isascii():
-            raise ValueError("language must be an ISO-639-1 code like 'de' or 'en'")
-        return normalized
+        return None if value is None else normalize_iso_639_1(value)
 
     @property
     def audio_format(self) -> AudioFormat:
         return self.output_format.audio_format
 
-    def request_params(self) -> dict[str, Any]:
+    def request_params(self) -> RequestParams:
         params = self.model_dump(
             include={"output_format", "language", "pronunciation_dict_id"},
             exclude_none=True,
@@ -150,4 +160,4 @@ class TextToSpeechConfig(BaseModel):
         )
         if generation:
             params["generation_config"] = generation
-        return params
+        return cast(RequestParams, params)

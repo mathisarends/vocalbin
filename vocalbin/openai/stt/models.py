@@ -1,7 +1,16 @@
 from enum import StrEnum
-from typing import Any, Literal, Self, TypedDict
+from typing import Literal, Self, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
+
+from vocalbin.text import normalize_iso_639_1
 
 
 class SpeechToTextModel(StrEnum):
@@ -33,8 +42,8 @@ class SpeechToTextOptions(TypedDict, total=False):
     temperature: float | None
     timestamp_granularities: list[TimestampGranularity] | None
     include: list[Literal["logprobs"]] | None
-    chunking_strategy: Literal["auto"] | dict[str, Any] | None
-    extra_body: dict[str, Any] | None
+    chunking_strategy: Literal["auto"] | dict[str, JsonValue] | None
+    extra_body: dict[str, JsonValue] | None
 
 
 class SpeechToTextConfig(BaseModel):
@@ -50,18 +59,13 @@ class SpeechToTextConfig(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=1)
     timestamp_granularities: list[TimestampGranularity] | None = None
     include: list[Literal["logprobs"]] | None = None
-    chunking_strategy: Literal["auto"] | dict[str, Any] | None = None
-    extra_body: dict[str, Any] | None = None
+    chunking_strategy: Literal["auto"] | dict[str, JsonValue] | None = None
+    extra_body: dict[str, JsonValue] | None = None
 
     @field_validator("language")
     @classmethod
     def language_must_be_iso_639_1(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip().lower()
-        if len(normalized) != 2 or not normalized.isalpha() or not normalized.isascii():
-            raise ValueError("language must be an ISO-639-1 code like 'de' or 'en'")
-        return normalized
+        return None if value is None else normalize_iso_639_1(value)
 
     @model_validator(mode="after")
     def validate_model_capabilities(self) -> Self:

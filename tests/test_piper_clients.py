@@ -1,7 +1,9 @@
 import asyncio
-import builtins
 import json
+import sys
 import threading
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -9,10 +11,15 @@ from typing import Any, cast
 import pytest
 from pydantic import ValidationError
 
-from vocalbin import Audio, AudioFormat, Connectable, Encoding, ports
+from vocalbin import (
+    Audio,
+    AudioFormat,
+    Connectable,
+    Encoding,
+    SpeechStream,
+    ports,
+)
 from vocalbin.piper import Client, TextToSpeech
-from vocalbin.piper import client as piper_client
-from vocalbin.piper.tts import client as piper_tts_client
 
 PCM_22K = AudioFormat(Encoding.PCM_S16LE, 22050)
 
@@ -52,9 +59,26 @@ async def collect(stream):
     return [chunk async for chunk in stream]
 
 
+class FakePiperSdk:
+    def __init__(self) -> None:
+        self.voice = FakeVoice()
+        self.loads: list[tuple[str, str | None]] = []
+        self.loading_threads: list[int] = []
+
+    def load(self, model_path: str, config_path: str | None = None) -> FakeVoice:
+        self.loading_threads.append(threading.get_ident())
+        self.loads.append((model_path, config_path))
+        return self.voice
+
+
 @pytest.fixture(autouse=True)
-def stub_syn_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(piper_tts_client, "_build_syn_config", lambda params: params)
+def piper_sdk(monkeypatch: pytest.MonkeyPatch) -> FakePiperSdk:
+    sdk = FakePiperSdk()
+    monkeypatch.setitem(sys.modules, "piper", SimpleNamespace(PiperVoice=sdk))
+    monkeypatch.setitem(
+        sys.modules, "piper.config", SimpleNamespace(SynthesisConfig=dict)
+    )
+    return sdk
 
 
 async def test_generate_returns_joined_audio() -> None:
@@ -182,159 +206,111 @@ async def test_context_manager_returns_self_and_closes_cleanly() -> None:
     assert audio.data == b"audio"
 
 
-def test_create_voice_uses_official_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    original_import = builtins.__import__
+async def test_connect_loads_the_voice_through_the_official_sdk(
+    piper_sdk: FakePiperSdk,
+) -> None:
+    await Client(Path("voice.onnx"), Path("voice.onnx.json")).connect()
 
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "piper":
-            return SimpleNamespace(
-                PiperVoice=SimpleNamespace(
-                    load=lambda model_path, config_path=None: SimpleNamespace(
-                        model_path=model_path, config_path=config_path
-                    )
-                )
-            )
-        return original_import(name, *args, **kwargs)
+    assert piper_sdk.loads == [("voice.onnx", "voice.onnx.json")]
 
-    monkeypatch.setattr(builtins, "__import__", fake_import)
 
-    voice = cast(
-        Any, piper_client._create_voice(Path("voice.onnx"), Path("voice.onnx.json"))
+async def test_connect_explains_the_missing_optional_dependency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "piper", None)
+
+    with pytest.raises(ImportError, match=r"vocalbin\[piper\]"):
+        await Client(Path("voice.onnx")).connect()
+
+
+async def test_synthesis_settings_use_the_official_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        sys.modules, "piper.config", SimpleNamespace(SynthesisConfig=SimpleNamespace)
     )
+    voice = FakeVoice()
 
-    assert voice.model_path == "voice.onnx"
-    assert voice.config_path == "voice.onnx.json"
+    await make_tts(voice).generate("Hallo", speaker_id=1)
+
+    assert voice.calls[0]["syn_config"].speaker_id == 1
 
 
-def test_create_voice_explains_missing_optional_dependency(
+async def test_synthesis_explains_the_missing_optional_dependency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    original_import = builtins.__import__
-
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "piper":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
+    monkeypatch.setitem(sys.modules, "piper.config", None)
 
     with pytest.raises(ImportError, match=r"vocalbin\[piper\]"):
-        piper_client._create_voice(Path("voice.onnx"), None)
-
-
-def test_build_syn_config_uses_official_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()
-    original_import = builtins.__import__
-
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "piper.config":
-            return SimpleNamespace(
-                SynthesisConfig=lambda **params: SimpleNamespace(**params)
-            )
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
-    syn_config = cast(Any, piper_tts_client._build_syn_config({"speaker_id": 1}))
-
-    assert syn_config.speaker_id == 1
-
-
-def test_build_syn_config_explains_missing_optional_dependency(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.undo()
-    original_import = builtins.__import__
-
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "piper.config":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
-
-    with pytest.raises(ImportError, match=r"vocalbin\[piper\]"):
-        piper_tts_client._build_syn_config({})
+        await make_tts(FakeVoice()).generate("Hallo")
 
 
 async def test_creating_a_client_does_not_load_the_model(
-    monkeypatch: pytest.MonkeyPatch,
+    piper_sdk: FakePiperSdk,
 ) -> None:
-    voice = FakeVoice([b"audio"])
-    main_thread = threading.get_ident()
-    loads: list[tuple[Path, Path | None]] = []
-
-    def create_voice(model_path: Path, config_path: Path | None) -> Any:
-        assert threading.get_ident() != main_thread
-        loads.append((model_path, config_path))
-        return voice
-
-    monkeypatch.setattr(piper_client, "_create_voice", create_voice)
+    piper_sdk.voice = FakeVoice([b"audio"])
     client = Client(model_path="voices/en.onnx", config_path="voices/en.onnx.json")
-    assert loads == []
+    assert piper_sdk.loads == []
 
     await asyncio.gather(client.connect(), client.tts().connect())
     audio = await client.tts().generate("Hallo")
 
-    assert loads == [(Path("voices/en.onnx"), Path("voices/en.onnx.json"))]
+    assert piper_sdk.loads == [
+        (str(Path("voices/en.onnx")), str(Path("voices/en.onnx.json")))
+    ]
+    assert threading.get_ident() not in piper_sdk.loading_threads
     assert audio == Audio(b"audio", PCM_22K)
 
 
 async def test_first_synthesis_loads_the_model_on_demand(
-    monkeypatch: pytest.MonkeyPatch,
+    piper_sdk: FakePiperSdk,
 ) -> None:
-    voice = FakeVoice([b"audio"])
-    monkeypatch.setattr(piper_client, "_create_voice", lambda model, config: voice)
+    piper_sdk.voice = FakeVoice([b"audio"])
 
     audio = await Client(model_path="voices/en.onnx").tts().generate("Hallo")
 
     assert audio.data == b"audio"
 
 
-@pytest.mark.parametrize("explicit_config", [False, True])
+@pytest.mark.parametrize(
+    ("description_name", "config_name"),
+    [
+        pytest.param("en.onnx.json", None, id="beside-the-model"),
+        pytest.param("custom.json", "custom.json", id="explicit-config"),
+    ],
+)
 async def test_stream_knows_its_format_before_the_model_is_loaded(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, explicit_config: bool
+    piper_sdk: FakePiperSdk,
+    tmp_path: Path,
+    description_name: str,
+    config_name: str | None,
 ) -> None:
     model_path = tmp_path / "en.onnx"
-    description = tmp_path / ("custom.json" if explicit_config else "en.onnx.json")
-    description.write_text(json.dumps({"audio": {"sample_rate": 16000}}), "utf-8")
-    loads: list[Path] = []
-    voice = FakeVoice([b"audio"])
-    voice.config = FakeVoiceConfig(16000)
-
-    def create_voice(model: Path, config: Path | None) -> Any:
-        loads.append(model)
-        return voice
-
-    monkeypatch.setattr(piper_client, "_create_voice", create_voice)
-    client = Client(model_path, description if explicit_config else None)
+    description = json.dumps({"audio": {"sample_rate": 16000}})
+    (tmp_path / description_name).write_text(description, "utf-8")
+    piper_sdk.voice = FakeVoice([b"audio"])
+    piper_sdk.voice.config = FakeVoiceConfig(16000)
+    client = Client(model_path, tmp_path / config_name if config_name else None)
 
     speech = client.tts().stream("Hallo")
 
     assert speech.format == AudioFormat(Encoding.PCM_S16LE, 16000)
-    assert loads == []
+    assert piper_sdk.loads == []
     assert await collect(speech) == [b"audio"]
-    assert loads == [model_path]
+    assert [model for model, _ in piper_sdk.loads] == [str(model_path)]
 
 
 async def test_uses_environment_model_path(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, piper_sdk: FakePiperSdk
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    voice = FakeVoice([b"audio"])
     monkeypatch.setenv("PIPER_MODEL_PATH", "voices/de.onnx")
     monkeypatch.delenv("PIPER_CONFIG_PATH", raising=False)
-
-    def create_voice(model_path: Path, config_path: Path | None) -> Any:
-        assert model_path == Path("voices/de.onnx")
-        assert config_path is None
-        return voice
-
-    monkeypatch.setattr(piper_client, "_create_voice", create_voice)
 
     client = Client()
     await client.connect()
 
+    assert piper_sdk.loads == [(str(Path("voices/de.onnx")), None)]
     assert client.audio_format == PCM_22K
 
 
@@ -348,52 +324,71 @@ def test_a_client_needs_a_model(
         Client()
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-async def test_stopping_piper_stream_keeps_event_loop_responsive(
-    cancel: bool,
+class SlowVoice(FakeVoice):
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.closed = threading.Event()
+        self.produced: list[bytes] = []
+
+    def synthesize(self, text: str, syn_config: Any = None):
+        try:
+            yield FakeAudioChunk(b"first")
+            self.release.wait(timeout=1)
+            self.produced.append(b"second")
+            yield FakeAudioChunk(b"second")
+            self.produced.append(b"third")
+            yield FakeAudioChunk(b"third")
+        finally:
+            self.closed.set()
+
+
+@dataclass
+class StreamReleasedByTheEventLoop:
+    voice: SlowVoice
+    stream: SpeechStream
+    callback_ran: list[bool] = field(default_factory=list)
+
+    def unblock(self) -> None:
+        self.callback_ran.append(True)
+        self.voice.release.set()
+
+
+@pytest.fixture
+async def slow_synthesis() -> AsyncIterator[StreamReleasedByTheEventLoop]:
+    voice = SlowVoice()
+    synthesis = StreamReleasedByTheEventLoop(voice, make_tts(voice).stream("Hello"))
+    assert await anext(synthesis.stream) == b"first"
+    handle = asyncio.get_running_loop().call_later(0.01, synthesis.unblock)
+    yield synthesis
+    handle.cancel()
+    voice.release.set()
+    await asyncio.to_thread(voice.closed.wait, 1)
+    await synthesis.stream.aclose()
+
+
+async def test_closing_piper_stream_keeps_event_loop_responsive(
+    slow_synthesis: StreamReleasedByTheEventLoop,
 ) -> None:
-    release = threading.Event()
-    closed = threading.Event()
-    produced: list[bytes] = []
+    await slow_synthesis.stream.aclose()
 
-    class SlowVoice(FakeVoice):
-        def synthesize(self, text: str, syn_config: Any = None):
-            try:
-                yield FakeAudioChunk(b"first")
-                release.wait(timeout=1)
-                produced.append(b"second")
-                yield FakeAudioChunk(b"second")
-                produced.append(b"third")
-                yield FakeAudioChunk(b"third")
-            finally:
-                closed.set()
+    assert slow_synthesis.callback_ran
+    assert slow_synthesis.voice.closed.is_set()
+    assert b"third" not in slow_synthesis.voice.produced
 
-    stream = make_tts(SlowVoice()).stream("Hello")
-    assert await anext(stream) == b"first"
-    callback_ran = []
 
-    def unblock() -> None:
-        callback_ran.append(True)
-        release.set()
+async def test_cancelling_piper_stream_keeps_event_loop_responsive(
+    slow_synthesis: StreamReleasedByTheEventLoop,
+) -> None:
+    task = asyncio.create_task(anext(slow_synthesis.stream))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
 
-    handle = asyncio.get_running_loop().call_later(0.01, unblock)
-    try:
-        if cancel:
-            task = asyncio.create_task(anext(stream))
-            await asyncio.sleep(0)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, timeout=5)
-        else:
-            await stream.aclose()
-        assert callback_ran
-        assert closed.is_set()
-        assert b"third" not in produced
-    finally:
-        handle.cancel()
-        release.set()
-        await asyncio.to_thread(closed.wait, 1)
-        await stream.aclose()
+    assert slow_synthesis.callback_ran
+    assert slow_synthesis.voice.closed.is_set()
+    assert b"third" not in slow_synthesis.voice.produced
 
 
 @pytest.mark.parametrize("config_path", ["explicit.json", Path("explicit.json")])
@@ -403,6 +398,7 @@ async def test_explicit_piper_config_overrides_environment_with_environment_mode
     tmp_path: Path,
     config_path: str | Path,
     environment_config: str | None,
+    piper_sdk: FakePiperSdk,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PIPER_MODEL_PATH", "environment.onnx")
@@ -410,36 +406,22 @@ async def test_explicit_piper_config_overrides_environment_with_environment_mode
         monkeypatch.delenv("PIPER_CONFIG_PATH", raising=False)
     else:
         monkeypatch.setenv("PIPER_CONFIG_PATH", environment_config)
-    loads: list[tuple[Path, Path | None]] = []
-
-    def create_voice(model_path: Path, resolved_config: Path | None) -> Any:
-        loads.append((model_path, resolved_config))
-        return FakeVoice()
-
-    monkeypatch.setattr(piper_client, "_create_voice", create_voice)
 
     await Client(config_path=config_path).connect()
 
-    assert loads == [(Path("environment.onnx"), Path("explicit.json"))]
+    assert piper_sdk.loads == [("environment.onnx", "explicit.json")]
 
 
 async def test_environment_config_path_is_used_with_the_environment_model(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, piper_sdk: FakePiperSdk
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PIPER_MODEL_PATH", "environment.onnx")
     monkeypatch.setenv("PIPER_CONFIG_PATH", "environment.json")
-    loads: list[tuple[Path, Path | None]] = []
-
-    def create_voice(model_path: Path, resolved_config: Path | None) -> Any:
-        loads.append((model_path, resolved_config))
-        return FakeVoice()
-
-    monkeypatch.setattr(piper_client, "_create_voice", create_voice)
 
     await Client().connect()
 
-    assert loads == [(Path("environment.onnx"), Path("environment.json"))]
+    assert piper_sdk.loads == [("environment.onnx", "environment.json")]
 
 
 @pytest.mark.parametrize("buffer_chunks", [1, 3])
@@ -461,19 +443,24 @@ async def test_piper_backpressure_bounds_synthesis_and_close_unblocks_producer(
             finally:
                 closed.set()
 
-    stream = make_tts(FastVoice(), max_buffer_chunks=buffer_chunks).stream("Hallo")
-    try:
+    tts = make_tts(FastVoice(), max_buffer_chunks=buffer_chunks)
+    async with tts.stream("Hallo") as stream:
         assert await anext(stream) == b"audio"
         assert await asyncio.to_thread(blocked.wait, 5)
         assert len(produced) == buffer_chunks + 2
         await asyncio.wait_for(stream.aclose(), 5)
         assert closed.is_set()
         assert len(produced) == buffer_chunks + 2
-    finally:
-        await stream.aclose()
 
 
-def test_piper_rejects_invalid_buffer_sizes() -> None:
-    for size in (0, -1, 1.5):
-        with pytest.raises(ValidationError, match="max_buffer_chunks"):
-            make_tts(FakeVoice(), max_buffer_chunks=size)
+@pytest.mark.parametrize(
+    "size",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(-1, id="negative"),
+        pytest.param(1.5, id="fraction"),
+    ],
+)
+def test_piper_rejects_invalid_buffer_sizes(size: float) -> None:
+    with pytest.raises(ValidationError, match="max_buffer_chunks"):
+        make_tts(FakeVoice(), max_buffer_chunks=size)

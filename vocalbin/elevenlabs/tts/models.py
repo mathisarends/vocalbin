@@ -24,7 +24,6 @@ class TextToSpeechConfig(BaseModel):
 
     voice_id: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     model: str = Field(default="eleven_multilingual_v2", min_length=1)
-    # Formats ElevenLabs adds later are forwarded as plain strings.
     output_format: OutputFormat | str = Field(
         default=OutputFormat.MP3_44100_128, pattern=r"^[a-z0-9]+(_[0-9]+)*$"
     )

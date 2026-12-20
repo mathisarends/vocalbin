@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
+from io import BufferedReader
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Self, Unpack, cast
 
@@ -17,10 +18,12 @@ from vocalbin.errors import SpeechToTextError
 from vocalbin.handles import OptionsHandle
 
 if TYPE_CHECKING:
-    from deepgram import ListenV1Response
+    from deepgram import AsyncDeepgramClient, ListenV1Response
     from deepgram.listen.v1.media import MediaTranscribeResponse
 
     from vocalbin.deepgram.client import Client
+
+_FILE_CHUNK_SIZE = 64 * 1024
 
 
 class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToText):
@@ -39,13 +42,14 @@ class SpeechToText(OptionsHandle["Client", SpeechToTextConfig], ports.SpeechToTe
         params = config.model_dump(exclude_none=True, mode="json", by_alias=True)
         async with _audio_request(audio) as request:
             with translate_errors(SpeechToTextError):
-                result = await self._client.sdk.listen.v1.media.transcribe_file(
+                result = await self._sdk.listen.v1.media.transcribe_file(
                     request=cast("bytes | AsyncIterator[bytes]", request), **params
                 )
         return _to_transcript(result)
 
-
-_FILE_CHUNK_SIZE = 64 * 1024
+    @property
+    def _sdk(self) -> AsyncDeepgramClient:
+        return self._client.sdk
 
 
 @asynccontextmanager
@@ -64,9 +68,7 @@ async def _audio_request(
     try:
         audio_file = await asyncio.shield(opening)
     except asyncio.CancelledError:
-        # A cancelled thread await can still finish opening a file afterwards.
-        audio_file = await opening
-        await asyncio.to_thread(audio_file.close)
+        await _close_when_opened(opening)
         raise
     try:
         yield _FileUpload(audio_file)
@@ -74,15 +76,22 @@ async def _audio_request(
         await asyncio.to_thread(audio_file.close)
 
 
+async def _close_when_opened(opening: asyncio.Task[BufferedReader]) -> None:
+    audio_file = await opening
+    await asyncio.to_thread(audio_file.close)
+
+
 class _FileUpload(AsyncIterable[bytes]):
     def __init__(self, audio_file: BinaryIO) -> None:
         self._audio_file = audio_file
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        # Deepgram retries with the same body, which HTTPX iterates again.
-        await asyncio.to_thread(self._audio_file.seek, 0)
+        await self._rewind_for_retry()
         while chunk := await asyncio.to_thread(self._audio_file.read, _FILE_CHUNK_SIZE):
             yield chunk
+
+    async def _rewind_for_retry(self) -> None:
+        await asyncio.to_thread(self._audio_file.seek, 0)
 
 
 def _to_transcript(result: MediaTranscribeResponse) -> Transcript:

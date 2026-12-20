@@ -1,5 +1,5 @@
 import asyncio
-import builtins
+import sys
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -17,18 +17,17 @@ from vocalbin import (
     ProviderError,
     SpeechToTextError,
     TextToSpeechError,
+    deepgram,
     ports,
 )
 from vocalbin.deepgram import (
     AudioContainer,
     AudioEncoding,
     Client,
+    FlushMode,
     TextToSpeech,
     TextToSpeechModel,
 )
-from vocalbin.deepgram import client as deepgram_client
-from vocalbin.deepgram import errors as deepgram_errors
-from vocalbin.deepgram.tts import client as deepgram_tts_client
 
 
 class MetadataMessage(BaseModel):
@@ -125,6 +124,32 @@ class FakeSdk:
         self.speak = SimpleNamespace(v1=self.v1)
 
 
+class FakeTransport:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class FakeDeepgramModules:
+    def __init__(self) -> None:
+        self.client = FakeSdk()
+        self.transport = FakeTransport()
+        self.api_keys: list[str] = []
+        self.client_transports: list[Any] = []
+
+    def create_client(self, *, api_key: str, httpx_client: Any) -> FakeSdk:
+        self.api_keys.append(api_key)
+        self.client_transports.append(httpx_client)
+        return self.client
+
+    def create_transport(
+        self, *, timeout: float, follow_redirects: bool
+    ) -> FakeTransport:
+        return self.transport
+
+
 def make_tts(sdk: FakeSdk, **options: Any) -> TextToSpeech:
     return Client(sdk_client=cast(Any, sdk)).tts(**options)
 
@@ -140,11 +165,25 @@ async def collect(stream: AsyncIterator[Any]) -> list[Any]:
 
 @pytest.fixture(autouse=True)
 def socket_messages(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        deepgram_tts_client,
-        "_text_message",
-        lambda text: {"type": "Speak", "text": text},
+    monkeypatch.setitem(
+        sys.modules,
+        "deepgram.speak.v1.types",
+        SimpleNamespace(SpeakV1Text=lambda *, text: {"type": "Speak", "text": text}),
     )
+
+
+@pytest.fixture
+def deepgram_sdk(monkeypatch: pytest.MonkeyPatch) -> FakeDeepgramModules:
+    modules = FakeDeepgramModules()
+    monkeypatch.setitem(
+        sys.modules,
+        "deepgram",
+        SimpleNamespace(AsyncDeepgramClient=modules.create_client),
+    )
+    monkeypatch.setitem(
+        sys.modules, "httpx", SimpleNamespace(AsyncClient=modules.create_transport)
+    )
+    return modules
 
 
 async def test_deepgram_tts_generates_audio_with_defaults() -> None:
@@ -191,7 +230,7 @@ async def test_deepgram_tts_generate_accepts_call_overrides() -> None:
 async def test_deepgram_tts_generate_uses_handle_options() -> None:
     sdk = FakeSdk()
     tts = make_tts(
-        sdk, container=AudioContainer.WAV, sample_rate=16000, flush_on="chunk"
+        sdk, container=AudioContainer.WAV, sample_rate=16000, flush_on=FlushMode.CHUNK
     )
 
     audio = await tts.generate("Hallo")
@@ -406,7 +445,7 @@ async def test_deepgram_tts_stream_receives_while_text_is_still_sending() -> Non
 
     connection = FlushingConnection()
     tts = make_tts(FakeSdk(connection))
-    stream = tts.stream(slow_text(), flush_on="first_chunk")
+    stream = tts.stream(slow_text(), flush_on=FlushMode.FIRST_CHUNK)
     async with asyncio.timeout(2):
         assert await anext(stream) == b"Hallo"
         release.set()
@@ -436,52 +475,34 @@ async def test_deepgram_tts_connects_once_per_stream() -> None:
 
 
 async def test_deepgram_client_closes_the_owned_transport(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, deepgram_sdk: FakeDeepgramModules
 ) -> None:
-    http_client = SimpleNamespace(closed=False)
-
-    async def aclose() -> None:
-        http_client.closed = True
-
-    http_client.aclose = aclose
     monkeypatch.setenv("DEEPGRAM_API_KEY", "environment-key")
-
-    def create_sdk_client(api_key: str) -> Any:
-        assert api_key == "environment-key"
-        return FakeSdk(), http_client
-
-    monkeypatch.setattr(deepgram_client, "_create_sdk_client", create_sdk_client)
 
     async with Client() as client:
         await client.tts().generate("Hallo")
 
-    assert http_client.closed
+    assert deepgram_sdk.api_keys == ["environment-key"]
+    assert deepgram_sdk.transport.closed
 
 
 async def test_deepgram_client_uses_an_explicit_api_key(
-    monkeypatch: pytest.MonkeyPatch,
+    deepgram_sdk: FakeDeepgramModules,
 ) -> None:
-    keys: list[str] = []
-
-    def create_sdk_client(api_key: str) -> Any:
-        keys.append(api_key)
-        return FakeSdk(), None
-
-    monkeypatch.setattr(deepgram_client, "_create_sdk_client", create_sdk_client)
-
     Client(api_key="explicit-key")
 
-    assert keys == ["explicit-key"]
+    assert deepgram_sdk.api_keys == ["explicit-key"]
 
 
-async def test_deepgram_injected_sdk_client_keeps_its_transport() -> None:
-    sdk = FakeSdk()
-    client = Client(sdk_client=cast(Any, sdk))
+async def test_deepgram_injected_sdk_client_keeps_its_transport(
+    deepgram_sdk: FakeDeepgramModules,
+) -> None:
+    client = Client(sdk_client=cast(Any, deepgram_sdk.client))
 
     await client.aclose()
 
-    assert client.sdk is sdk
-    assert client._http_client is None
+    assert client.sdk is deepgram_sdk.client
+    assert not deepgram_sdk.transport.closed
 
 
 def test_deepgram_api_key_and_sdk_client_are_mutually_exclusive() -> None:
@@ -489,63 +510,38 @@ def test_deepgram_api_key_and_sdk_client_are_mutually_exclusive() -> None:
         Client(api_key="key", sdk_client=cast(Any, FakeSdk()))
 
 
-def test_deepgram_create_sdk_client_uses_official_sdk(
+def test_deepgram_client_uses_the_official_sdk(
+    deepgram_sdk: FakeDeepgramModules,
+) -> None:
+    client = Client("key")
+
+    assert client.sdk is deepgram_sdk.client
+    assert deepgram_sdk.api_keys == ["key"]
+    assert deepgram_sdk.client_transports == [deepgram_sdk.transport]
+
+
+def test_deepgram_client_explains_the_missing_dependency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    original_import = builtins.__import__
-    http_client = object()
-
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "deepgram":
-            return SimpleNamespace(
-                AsyncDeepgramClient=lambda *, api_key, httpx_client: SimpleNamespace(
-                    api_key=api_key, httpx_client=httpx_client
-                )
-            )
-        if name == "httpx":
-            return SimpleNamespace(
-                AsyncClient=lambda *, timeout, follow_redirects: http_client
-            )
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
-    client, transport = deepgram_client._create_sdk_client("key")
-
-    assert cast(Any, client).api_key == "key"
-    assert transport is http_client
-
-
-def test_deepgram_create_sdk_client_explains_the_missing_dependency(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    original_import = builtins.__import__
-
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "deepgram":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
+    monkeypatch.setitem(sys.modules, "deepgram", None)
 
     with pytest.raises(ImportError, match=r"vocalbin\[deepgram\]"):
-        deepgram_client._create_sdk_client("key")
+        Client("key")
 
 
-def test_deepgram_tts_socket_messages_use_the_official_sdk(
+async def test_deepgram_tts_socket_messages_use_the_official_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.undo()
-    original_import = builtins.__import__
+    monkeypatch.setitem(
+        sys.modules,
+        "deepgram.speak.v1.types",
+        SimpleNamespace(SpeakV1Text=lambda *, text: ("Speak", text)),
+    )
+    connection = FakeConnection([ControlMessage(type="Flushed")])
 
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "deepgram.speak.v1.types":
-            return SimpleNamespace(SpeakV1Text=lambda *, text: ("Speak", text))
-        return original_import(name, *args, **kwargs)
+    await collect(make_tts(FakeSdk(connection)).stream("Hallo"))
 
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
-    assert deepgram_tts_client._text_message("Hallo") == ("Speak", "Hallo")
+    assert connection.texts == [("Speak", "Hallo")]
 
 
 async def test_deepgram_tts_overrides_use_the_codec_sample_rate() -> None:
@@ -648,8 +644,8 @@ async def test_deepgram_connect_reuses_the_socket_across_requests() -> None:
     assert len(sdk.v1.calls) == 1
     assert connection.texts == []
     assert await collect(tts.stream("First")) == [b"audio"]
-    # Handles with equal options share the socket one of them connected.
-    assert await collect(client.tts().stream("Second")) == [b"audio"]
+    handle_with_equal_options = client.tts()
+    assert await collect(handle_with_equal_options.stream("Second")) == [b"audio"]
     assert len(sdk.v1.calls) == 1
     assert not connection.closed
 
@@ -660,7 +656,9 @@ async def test_deepgram_connect_reuses_the_socket_across_requests() -> None:
         await tts.connect()
 
 
-async def test_deepgram_connect_replaces_a_closed_socket() -> None:
+async def test_deepgram_connect_replaces_a_closed_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sdk = FakeSdk()
     connections: list[FakeConnection] = []
 
@@ -671,7 +669,7 @@ async def test_deepgram_connect_replaces_a_closed_socket() -> None:
         connections.append(connection)
         return FakeManager(connection)
 
-    sdk.v1.connect = connect  # type: ignore[method-assign]
+    monkeypatch.setattr(sdk.v1, "connect", connect)
     async with Client(sdk_client=cast(Any, sdk)) as client:
         tts = client.tts()
         await tts.connect()
@@ -685,7 +683,9 @@ async def test_deepgram_connect_replaces_a_closed_socket() -> None:
     assert connections[0].closed and connections[1].closed
 
 
-async def test_deepgram_warm_sockets_serve_only_their_own_options() -> None:
+async def test_deepgram_warm_sockets_serve_only_their_own_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sdk = FakeSdk()
     connections: list[FakeConnection] = []
 
@@ -695,7 +695,7 @@ async def test_deepgram_warm_sockets_serve_only_their_own_options() -> None:
         connections.append(connection)
         return FakeManager(connection)
 
-    sdk.v1.connect = connect  # type: ignore[method-assign]
+    monkeypatch.setattr(sdk.v1, "connect", connect)
     client = Client(sdk_client=cast(Any, sdk))
     tts = client.tts()
     await tts.connect()
@@ -732,7 +732,9 @@ async def test_deepgram_discards_incomplete_reused_streams() -> None:
     await client.aclose()
 
 
-async def test_deepgram_close_during_connect_releases_the_late_socket() -> None:
+async def test_deepgram_close_during_connect_releases_the_late_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sdk = FakeSdk()
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -743,8 +745,8 @@ async def test_deepgram_close_during_connect_releases_the_late_socket() -> None:
             await release.wait()
             return self.connection
 
-    sdk.v1.connect = lambda **params: SlowManager(  # type: ignore[method-assign]
-        sdk.v1.connection
+    monkeypatch.setattr(
+        sdk.v1, "connect", lambda **params: SlowManager(sdk.v1.connection)
     )
     client = Client(sdk_client=cast(Any, sdk))
     opening = asyncio.create_task(client.tts().connect())
@@ -819,13 +821,13 @@ async def test_deepgram_cancellation_during_text_input_invalidates_the_socket() 
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("end", [b"onetwothree"]),
-        ("first_chunk", [b"one", b"twothree"]),
-        ("chunk", [b"one", b"two", b"three"]),
+        (FlushMode.END, [b"onetwothree"]),
+        (FlushMode.FIRST_CHUNK, [b"one", b"twothree"]),
+        (FlushMode.CHUNK, [b"one", b"two", b"three"]),
     ],
 )
 async def test_deepgram_flush_modes_drain_all_acknowledgements(
-    mode: str, expected: list[bytes]
+    mode: FlushMode, expected: list[bytes]
 ) -> None:
     connection = FlushingConnection()
     tts = make_tts(FakeSdk(connection), flush_on=mode)
@@ -835,9 +837,9 @@ async def test_deepgram_flush_modes_drain_all_acknowledgements(
     assert connection.closed
 
 
-@pytest.mark.parametrize("mode", ["first_chunk", "chunk"])
+@pytest.mark.parametrize("mode", [FlushMode.FIRST_CHUNK, FlushMode.CHUNK])
 async def test_deepgram_flushes_first_audio_before_text_input_finishes(
-    mode: str,
+    mode: FlushMode,
 ) -> None:
     connection = FlushingConnection()
     sdk = FakeSdk(connection)
@@ -851,8 +853,7 @@ async def test_deepgram_flushes_first_audio_before_text_input_finishes(
     async with Client(sdk_client=cast(Any, sdk)) as client:
         tts = client.tts()
         await tts.connect()
-        stream = tts.stream(phrases(), flush_on=cast(Any, mode))
-        try:
+        async with tts.stream(phrases(), flush_on=mode) as stream:
             assert await asyncio.wait_for(anext(stream), 2) == b"First."
             assert not release.is_set()
             release.set()
@@ -860,20 +861,17 @@ async def test_deepgram_flushes_first_audio_before_text_input_finishes(
             assert not connection.closed
             assert await collect(tts.stream("Next.")) == [b"Next."]
             assert len(sdk.v1.calls) == 1
-        finally:
-            release.set()
-            await stream.aclose()
 
 
 async def test_deepgram_flush_mode_can_be_overridden_per_call() -> None:
     connection = FlushingConnection()
-    tts = make_tts(FakeSdk(connection), flush_on="chunk")
+    tts = make_tts(FakeSdk(connection), flush_on=FlushMode.CHUNK)
 
-    await collect(tts.stream(text_stream("one", "two"), flush_on="end"))
+    await collect(tts.stream(text_stream("one", "two"), flush_on=FlushMode.END))
     assert len(connection.controls) == 1
     assert tts.options.flush_on == "chunk"
 
-    await collect(tts.stream("single", flush_on="first_chunk"))
+    await collect(tts.stream("single", flush_on=FlushMode.FIRST_CHUNK))
     assert len(connection.controls) == 2
 
 
@@ -891,8 +889,6 @@ async def test_deepgram_rejects_invalid_flush_modes_before_connecting() -> None:
 async def test_deepgram_flushes_respect_the_rolling_provider_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from vocalbin.deepgram.tts import connection as connection_module
-
     now = [10.0]
     waits: list[float] = []
 
@@ -901,10 +897,10 @@ async def test_deepgram_flushes_respect_the_rolling_provider_limit(
         now[0] += delay
         await asyncio.sleep(0)
 
-    monkeypatch.setattr(connection_module, "monotonic", lambda: now[0])
-    monkeypatch.setattr(connection_module, "sleep", sleep)
+    monkeypatch.setattr(deepgram.tts.connection, "monotonic", lambda: now[0])
+    monkeypatch.setattr(deepgram.tts.connection, "sleep", sleep)
     connection = FlushingConnection()
-    tts = make_tts(FakeSdk(connection), flush_on="chunk")
+    tts = make_tts(FakeSdk(connection), flush_on=FlushMode.CHUNK)
 
     result = await collect(tts.stream(text_stream(*["phrase"] * 21)))
 
@@ -913,7 +909,9 @@ async def test_deepgram_flushes_respect_the_rolling_provider_limit(
     assert len(connection.controls) == 21
 
 
-async def test_deepgram_default_streams_use_independent_sockets() -> None:
+async def test_deepgram_default_streams_use_independent_sockets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sdk = FakeSdk()
     connections: list[FlushingConnection] = []
 
@@ -922,11 +920,10 @@ async def test_deepgram_default_streams_use_independent_sockets() -> None:
         connections.append(connection)
         return FakeManager(connection)
 
-    sdk.v1.connect = connect  # type: ignore[method-assign]
+    monkeypatch.setattr(sdk.v1, "connect", connect)
     client = Client(sdk_client=cast(Any, sdk))
     tts = client.tts()
-    first = tts.stream("first")
-    try:
+    async with tts.stream("first") as first:
         assert await anext(first) == b"first"
         async with asyncio.timeout(2):
             assert await collect(tts.stream("second")) == [b"second"]
@@ -936,14 +933,11 @@ async def test_deepgram_default_streams_use_independent_sockets() -> None:
         assert connections[0].closed
         with pytest.raises(RuntimeError, match="closed"):
             await anext(tts.stream("third"))
-    finally:
-        await first.aclose()
 
 
-async def test_deepgram_session_synthesizes_where_the_caller_flushes() -> None:
+async def test_deepgram_session_ignores_flush_on_and_follows_the_caller() -> None:
     connection = FlushingConnection()
-    # A session leaves the flush points to the caller, whatever flush_on says.
-    tts = make_tts(FakeSdk(connection), flush_on="chunk")
+    tts = make_tts(FakeSdk(connection), flush_on=FlushMode.CHUNK)
 
     async with tts.session() as speech:
         await speech.flush()
@@ -1012,7 +1006,7 @@ async def test_deepgram_rest_failures_are_raised_as_vocalbin_errors(
 
 
 async def test_deepgram_handshake_failures_do_not_leak_the_api_key(
-    deepgram_api_error: Any,
+    monkeypatch: pytest.MonkeyPatch, deepgram_api_error: Any
 ) -> None:
     sdk = FakeSdk()
 
@@ -1024,8 +1018,8 @@ async def test_deepgram_handshake_failures_do_not_leak_the_api_key(
                 body="Websocket initialized with invalid credentials.",
             )
 
-    sdk.v1.connect = lambda **params: RejectingManager(  # type: ignore[method-assign]
-        sdk.v1.connection
+    monkeypatch.setattr(
+        sdk.v1, "connect", lambda **params: RejectingManager(sdk.v1.connection)
     )
     client = Client(sdk_client=cast(Any, sdk))
     tts = client.tts()
@@ -1040,16 +1034,19 @@ async def test_deepgram_handshake_failures_do_not_leak_the_api_key(
     await client.aclose()
 
 
-def test_deepgram_errors_without_a_body_keep_the_request_id(
+async def test_deepgram_errors_without_a_body_keep_the_request_id(
     deepgram_api_error: Any,
 ) -> None:
-    with (
-        pytest.raises(SpeechToTextError, match="status 502") as error,
-        deepgram_errors.translate_errors(SpeechToTextError),
-    ):
+    async def transcribe_file(**kwargs: Any) -> Any:
         raise deepgram_api_error(
             status_code=502, headers={"DG-Request-Id": "header-id"}
         )
+
+    media = SimpleNamespace(transcribe_file=transcribe_file)
+    sdk = SimpleNamespace(listen=SimpleNamespace(v1=SimpleNamespace(media=media)))
+
+    with pytest.raises(SpeechToTextError, match="status 502") as error:
+        await Client(sdk_client=cast(Any, sdk)).stt().transcribe(b"audio")
 
     assert error.value.request_id == "header-id"
     assert error.value.error_code is None
@@ -1067,20 +1064,11 @@ async def test_deepgram_socket_failures_are_raised_as_vocalbin_errors(
     assert error.value.status_code is None
 
 
-def test_deepgram_errors_pass_through_without_the_optional_sdk(
+async def test_deepgram_errors_pass_through_without_the_optional_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    original_import = builtins.__import__
+    monkeypatch.setitem(sys.modules, "deepgram.core.api_error", None)
+    connection = FakeConnection([], send_error=RuntimeError("unrelated"))
 
-    def blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "deepgram.core.api_error":
-            raise ImportError("blocked for test")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
-
-    with (
-        pytest.raises(RuntimeError, match="unrelated"),
-        deepgram_errors.translate_errors(TextToSpeechError),
-    ):
-        raise RuntimeError("unrelated")
+    with pytest.raises(RuntimeError, match="unrelated"):
+        await collect(make_tts(FakeSdk(connection)).stream("Hallo"))

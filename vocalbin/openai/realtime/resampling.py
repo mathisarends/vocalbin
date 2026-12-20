@@ -1,7 +1,9 @@
 from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE
 
+_LOW_LATENCY_QUALITY = "LQ"
 
-class _PcmResampler:
+
+class PcmResampler:
     def __init__(self, sample_rate: int) -> None:
         try:
             import numpy
@@ -13,9 +15,12 @@ class _PcmResampler:
             ) from exc
 
         self._numpy = numpy
-        # SoXR's low-quality filter is bandlimited and keeps live buffering small.
         self._stream = soxr.ResampleStream(
-            sample_rate, PCM_SAMPLE_RATE, 1, dtype="int16", quality="LQ"
+            sample_rate,
+            PCM_SAMPLE_RATE,
+            1,
+            dtype="int16",
+            quality=_LOW_LATENCY_QUALITY,
         )
 
     def convert(self, chunk: bytes) -> bytes:

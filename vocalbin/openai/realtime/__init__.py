@@ -1,7 +1,8 @@
-from . import events, ports
-from .audio import AudioStreamInput, MicrophoneInput
-from .clients import Provider, Transcriber, Translator
-from .models import (
+from vocalbin.openai.realtime import events, ports
+from vocalbin.openai.realtime.audio import AudioStreamInput, MicrophoneInput
+from vocalbin.openai.realtime.clients import OpenAIProvider, Transcriber, Translator
+from vocalbin.openai.realtime.models import (
+    PCM_SAMPLE_RATE,
     NoiseReduction,
     SemanticVadConfig,
     ServerVadConfig,
@@ -15,14 +16,16 @@ from .models import (
     TranslationModel,
     TranslationOptions,
     TurnDetectionConfig,
+    TurnDetectionType,
     VadEagerness,
 )
 
 __all__ = [
+    "PCM_SAMPLE_RATE",
     "AudioStreamInput",
     "MicrophoneInput",
     "NoiseReduction",
-    "Provider",
+    "OpenAIProvider",
     "SemanticVadConfig",
     "ServerVadConfig",
     "SessionType",
@@ -37,6 +40,7 @@ __all__ = [
     "TranslationOptions",
     "Translator",
     "TurnDetectionConfig",
+    "TurnDetectionType",
     "VadEagerness",
     "events",
     "ports",

@@ -6,7 +6,7 @@ from time import perf_counter
 
 from dotenv import load_dotenv
 
-from vocalbin.deepgram import Client
+from vocalbin.deepgram import Client, FlushMode
 
 load_dotenv()
 
@@ -23,7 +23,7 @@ async def mock_llm() -> AsyncIterator[str]:
 
 async def main() -> None:
     async with Client() as client:
-        tts = client.tts(flush_on="first_chunk")
+        tts = client.tts(flush_on=FlushMode.FIRST_CHUNK)
         await tts.connect()
 
         started_at = perf_counter()

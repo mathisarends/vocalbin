@@ -1,5 +1,7 @@
 import asyncio
-from collections.abc import AsyncIterator
+import io
+import threading
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -7,7 +9,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel
 
-from vocalbin import SpeechToTextError, events
+from vocalbin import SpeechToTextError, deepgram, events
 from vocalbin.deepgram import (
     Client,
     SpeechToText,
@@ -17,7 +19,6 @@ from vocalbin.deepgram import (
     StreamingSpeechToTextEncoding,
     Transcript,
 )
-from vocalbin.deepgram import events as deepgram_events
 
 
 class Word(BaseModel):
@@ -289,13 +290,13 @@ async def test_deepgram_streaming_stt_yields_normalized_turn_events() -> None:
 
     assert [type(event) for event in received] == [
         events.Connected,
-        deepgram_events.TurnStart,
-        deepgram_events.TurnUpdate,
-        deepgram_events.TurnEagerEnd,
-        deepgram_events.TurnResume,
-        deepgram_events.TurnEnd,
+        deepgram.events.TurnStart,
+        deepgram.events.TurnUpdate,
+        deepgram.events.TurnEagerEnd,
+        deepgram.events.TurnResume,
+        deepgram.events.TurnEnd,
     ]
-    assert received[-1].words == [deepgram_events.Word(word="Hi", confidence=0.9)]
+    assert received[-1].words == [deepgram.events.Word(word="Hi", confidence=0.9)]
     assert connection.audio == [b"one", b"two"]
     assert connection.controls == ["CloseStream"]
     assert connection.closed
@@ -381,7 +382,14 @@ async def test_deepgram_streaming_stt_rejects_unknown_messages() -> None:
         await collect(service.listen(audio_stream(b"audio")))
 
 
-@pytest.mark.parametrize("message", [{"type": "NewMessage"}, {}, b"binary"])
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param({"type": "NewMessage"}, id="unknown-type"),
+        pytest.param({}, id="no-type"),
+        pytest.param(b"binary", id="binary"),
+    ],
+)
 async def test_deepgram_streaming_stt_rejects_untyped_messages(message: Any) -> None:
     connection = FakeConnection([message])
     service = make_streaming_stt(FakeStreamingClient(connection))
@@ -403,7 +411,7 @@ async def test_deepgram_streaming_stt_continues_after_warnings() -> None:
 
     warning, turn = await collect(service.listen(audio_stream(b"audio")))
 
-    assert warning == deepgram_events.StreamWarning(
+    assert warning == deepgram.events.StreamWarning(
         request_id="id", code="SLOW", description="Audio is late"
     )
     assert isinstance(turn, events.TurnEnd)
@@ -439,7 +447,7 @@ async def test_deepgram_streaming_stt_reports_languages_and_word_timings() -> No
     (turn,) = await collect(service.listen(audio_stream(b"audio")))
 
     assert turn.words == [
-        deepgram_events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)
+        deepgram.events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)
     ]
     assert turn.languages == ["de"]
     assert turn.languages_hinted == ["de", "en"]
@@ -604,7 +612,6 @@ async def test_deepgram_none_clears_handle_options_for_one_call() -> None:
 async def test_deepgram_file_upload_reads_bounded_chunks_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import io
     import threading
 
     audio_path = tmp_path / "audio.wav"
@@ -632,8 +639,6 @@ async def test_deepgram_file_upload_reads_bounded_chunks_off_the_event_loop(
 async def test_deepgram_file_upload_closes_files_on_early_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancel: bool
 ) -> None:
-    import io
-
     audio_path = tmp_path / "audio.wav"
     audio_path.touch()
     audio_file = io.BytesIO(b"audio")
@@ -660,41 +665,46 @@ async def test_deepgram_file_upload_closes_files_on_early_failure(
     assert audio_file.closed
 
 
-async def test_cancelled_deepgram_file_open_closes_the_late_handle(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import io
-    import threading
+class SlowFileOpen:
+    def __init__(self) -> None:
+        self.file = io.BytesIO(b"audio")
+        self.entered = threading.Event()
+        self.release = threading.Event()
 
+    def __call__(self, path: Path, mode: str) -> io.BytesIO:
+        self.entered.set()
+        assert self.release.wait(5)
+        return self.file
+
+
+@pytest.fixture
+def slow_open() -> Iterator[SlowFileOpen]:
+    opening = SlowFileOpen()
+    yield opening
+    opening.release.set()
+
+
+async def test_cancelled_deepgram_file_open_closes_the_late_handle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, slow_open: SlowFileOpen
+) -> None:
     audio_path = tmp_path / "audio.wav"
     audio_path.touch()
-    audio_file = io.BytesIO(b"audio")
-    entered = threading.Event()
-    release = threading.Event()
-
-    def slow_open(self: Path, mode: str) -> Any:
-        entered.set()
-        assert release.wait(5)
-        return audio_file
-
-    monkeypatch.setattr(Path, "open", slow_open)
+    monkeypatch.setattr(Path, "open", lambda path, mode: slow_open(path, mode))
     service = make_stt(FakeRestClient(transcription()))
     task = asyncio.create_task(service.transcribe(audio_path))
-    try:
-        assert await asyncio.to_thread(entered.wait, 5)
-        task.cancel()
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
-        assert audio_file.closed
-    finally:
-        release.set()
+
+    assert await asyncio.to_thread(slow_open.entered.wait, 5)
+    task.cancel()
+    slow_open.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    assert slow_open.file.closed
 
 
 async def test_deepgram_sdk_retries_with_the_full_streamed_file_body(
     tmp_path: Path,
 ) -> None:
-    deepgram = pytest.importorskip("deepgram")
+    deepgram_sdk = pytest.importorskip("deepgram")
     import httpx
 
     data = b"audio" * 30000
@@ -723,7 +733,7 @@ async def test_deepgram_sdk_retries_with_the_full_streamed_file_body(
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = deepgram.AsyncDeepgramClient(api_key="test", httpx_client=http)
+        client = deepgram_sdk.AsyncDeepgramClient(api_key="test", httpx_client=http)
         response = await Client(sdk_client=client).stt().transcribe(audio_path)
     assert [request.content for request in requests] == [data, data]
     assert [request.headers["transfer-encoding"] for request in requests] == [
@@ -798,7 +808,7 @@ async def test_deepgram_turn_events_extend_the_shared_events() -> None:
     (turn,) = await collect(stt.listen(audio_stream(b"audio")))
 
     assert isinstance(turn, events.TurnEnd)
-    assert isinstance(turn, deepgram_events.TurnEnd)
+    assert isinstance(turn, deepgram.events.TurnEnd)
     assert turn.type == "turn.end"
     assert turn.request_id == "id"
     assert turn.transcript == "Hi"

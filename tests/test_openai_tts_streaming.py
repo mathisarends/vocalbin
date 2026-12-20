@@ -6,7 +6,7 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from vocalbin import AudioFormat, Encoding
+from vocalbin import AudioFormat, Encoding, SpeechStream
 from vocalbin.openai import Client, TextToSpeechFormat
 
 
@@ -59,28 +59,43 @@ async def test_openai_tts_stream_yields_before_the_response_finishes() -> None:
         }
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-async def test_openai_tts_stream_closes_response_on_early_exit(cancel: bool) -> None:
+@pytest.fixture
+async def gated_stream() -> AsyncIterator[tuple[GatedAudio, SpeechStream]]:
     audio = GatedAudio()
     transport = httpx2.MockTransport(lambda request: httpx2.Response(200, stream=audio))
     async with AsyncOpenAI(
         api_key="test", http_client=httpx2.AsyncClient(transport=transport)
     ) as client:
         stream = Client(sdk_client=client).tts().stream("Hallo")
-        assert await anext(stream) == b"first"
-        try:
-            if cancel:
-                task = asyncio.create_task(anext(stream))
-                await asyncio.wait_for(audio.waiting.wait(), timeout=5)
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, timeout=5)
-            else:
-                await stream.aclose()
-            assert audio.closed
-        finally:
-            audio.release.set()
-            await stream.aclose()
+        yield audio, stream
+        audio.release.set()
+        await stream.aclose()
+
+
+async def test_openai_tts_stream_closes_response_on_early_exit(
+    gated_stream: tuple[GatedAudio, SpeechStream],
+) -> None:
+    audio, stream = gated_stream
+    assert await anext(stream) == b"first"
+
+    await stream.aclose()
+
+    assert audio.closed
+
+
+async def test_openai_tts_stream_closes_response_when_the_reader_is_cancelled(
+    gated_stream: tuple[GatedAudio, SpeechStream],
+) -> None:
+    audio, stream = gated_stream
+    assert await anext(stream) == b"first"
+
+    task = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(audio.waiting.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+
+    assert audio.closed
 
 
 @pytest.mark.parametrize("text", ["  ", "x" * 4097])

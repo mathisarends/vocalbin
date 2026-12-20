@@ -3,15 +3,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Unpack
 
 from vocalbin.deepgram.credentials import Credentials
-from vocalbin.deepgram.stt.client import SpeechToText
-from vocalbin.deepgram.stt.models import (
+from vocalbin.deepgram.stt import (
+    SpeechToText,
     SpeechToTextOptions,
+    StreamingSpeechToText,
     StreamingSpeechToTextOptions,
 )
-from vocalbin.deepgram.stt.streaming import StreamingSpeechToText
-from vocalbin.deepgram.tts.client import TextToSpeech
-from vocalbin.deepgram.tts.connection import _SocketPool
-from vocalbin.deepgram.tts.models import TextToSpeechOptions
+from vocalbin.deepgram.tts import TextToSpeech, TextToSpeechOptions
+from vocalbin.deepgram.tts.connection import SocketPool
 from vocalbin.ports import AsyncClosable
 
 if TYPE_CHECKING:
@@ -26,19 +25,10 @@ class Client(AsyncClosable):
         *,
         sdk_client: AsyncDeepgramClient | None = None,
     ) -> None:
-        if api_key is not None and sdk_client is not None:
-            raise ValueError("Pass either 'api_key' or 'sdk_client', not both.")
-        # The SDK exposes no close(); owning the transport keeps teardown explicit.
-        self._http_client: httpx.AsyncClient | None = None
-        if sdk_client is None:
-            resolved_api_key = (
-                api_key
-                if api_key is not None
-                else Credentials().api_key.get_secret_value()
-            )
-            sdk_client, self._http_client = _create_sdk_client(resolved_api_key)
-        self._sdk = sdk_client
-        self._tts_sockets = _SocketPool(sdk_client)
+        sdk, http_client = _resolve_sdk_client(api_key, sdk_client)
+        self._sdk = sdk
+        self._http_client = http_client
+        self._tts_sockets = SocketPool(self._sdk)
 
     @property
     def sdk(self) -> AsyncDeepgramClient:
@@ -48,13 +38,11 @@ class Client(AsyncClosable):
         return TextToSpeech(self, **options)
 
     def stt(self, **options: Unpack[SpeechToTextOptions]) -> SpeechToText:
-        """Transcribe complete recordings with the Nova models."""
         return SpeechToText(self, **options)
 
     def streaming_stt(
         self, **options: Unpack[StreamingSpeechToTextOptions]
     ) -> StreamingSpeechToText:
-        """Follow a live conversation turn by turn with the Flux models."""
         return StreamingSpeechToText(self, **options)
 
     async def aclose(self) -> None:
@@ -66,7 +54,21 @@ class Client(AsyncClosable):
                 self._http_client = None
 
 
-def _create_sdk_client(api_key: str) -> tuple[AsyncDeepgramClient, httpx.AsyncClient]:
+def _resolve_sdk_client(
+    api_key: str | None, sdk_client: AsyncDeepgramClient | None
+) -> tuple[AsyncDeepgramClient, httpx.AsyncClient | None]:
+    if sdk_client is None:
+        return _create_sdk_client(api_key)
+    if api_key is not None:
+        raise ValueError("Pass either 'api_key' or 'sdk_client', not both.")
+    return sdk_client, None
+
+
+def _create_sdk_client(
+    api_key: str | None,
+) -> tuple[AsyncDeepgramClient, httpx.AsyncClient]:
+    if api_key is None:
+        api_key = Credentials().api_key.get_secret_value()
     try:
         import httpx
         from deepgram import AsyncDeepgramClient

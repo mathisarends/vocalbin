@@ -1,5 +1,5 @@
-from .client import TextToSpeech
-from .models import (
+from vocalbin.openai.tts.client import TextToSpeech
+from vocalbin.openai.tts.models import (
     TextToSpeechConfig,
     TextToSpeechFormat,
     TextToSpeechModel,

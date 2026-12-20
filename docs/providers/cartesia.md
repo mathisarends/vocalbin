@@ -38,7 +38,8 @@ uv run --extra cartesia python scripts/generate_voices.py
 `output_format=RawOutputFormat()` (the default), which is raw 16-bit PCM.
 `connect()` only moves the socket setup ahead of the first request; it does not
 synthesize speech. A stream that is left early cancels its generation on the
-server.
+server. `max_buffer_delay_ms` and `timeout_seconds` apply to these WebSocket
+requests only, not to `generate()`.
 
 ## Live speech to text
 

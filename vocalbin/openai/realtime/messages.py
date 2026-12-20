@@ -1,9 +1,9 @@
 import base64
 from abc import abstractmethod
 from enum import StrEnum
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from vocalbin.openai.realtime.events import (
     Error,
@@ -220,7 +220,7 @@ class RealtimeTranslationAudioAppend(RealtimeAudioAppend):
 
 
 class RealtimeInputFinished(RealtimeClientMessage):
-    """Announces that no further audio will follow."""
+    pass
 
 
 class RealtimeTranscriptionAudioCommit(RealtimeInputFinished):
@@ -246,7 +246,8 @@ class RealtimeServerEvent(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     @abstractmethod
-    def to_event(self) -> TranscriptionEvent | TranslationEvent: ...
+    def to_event(self) -> TranscriptionEvent | TranslationEvent:
+        """Convert the wire message to the public event that callers receive."""
 
 
 class RealtimeErrorPayload(BaseModel):
@@ -298,7 +299,7 @@ class RealtimeTranscriptCompletedEvent(RealtimeServerEvent):
     item_id: str
     event_id: str | None = None
     logprobs: list[Logprob] | None = None
-    usage: dict[str, Any] | None = None
+    usage: dict[str, JsonValue] | None = None
 
     def to_event(self) -> TranscriptCompleted:
         return TranscriptCompleted(

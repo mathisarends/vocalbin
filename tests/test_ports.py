@@ -33,7 +33,7 @@ def test_realtime_ports_are_abstract_and_openai_services_implement_them() -> Non
     assert inspect.isabstract(realtime.ports.Transcription)
     assert inspect.isabstract(realtime.ports.Translation)
     assert issubclass(realtime.MicrophoneInput, realtime.ports.AudioInput)
-    assert issubclass(realtime.Provider, realtime.ports.Provider)
+    assert issubclass(realtime.OpenAIProvider, realtime.ports.Provider)
     assert issubclass(realtime.Transcriber, realtime.ports.Transcription)
     assert issubclass(realtime.Translator, realtime.ports.Translation)
 

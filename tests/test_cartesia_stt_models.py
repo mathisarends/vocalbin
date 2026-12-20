@@ -48,15 +48,15 @@ def test_cartesia_stt_config_serializes_every_option() -> None:
 @pytest.mark.parametrize(
     "values",
     [
-        {"sample_rate": 0},
-        {"keyterms": [" "]},
-        {"keyterms": ["x"] * 101},
-        {"keyterms": ["x" * 1201]},
-        {"turn_start_threshold": 0.49},
-        {"turn_eager_end_threshold": 0.61},
-        {"turn_end_threshold": 0.01},
-        {"turn_end_timeout_ms": 639},
-        {"unknown": True},
+        pytest.param({"sample_rate": 0}, id="zero-rate"),
+        pytest.param({"keyterms": [" "]}, id="blank-keyterm"),
+        pytest.param({"keyterms": ["x"] * 101}, id="too-many-keyterms"),
+        pytest.param({"keyterms": ["x" * 1201]}, id="too-long-keyterm"),
+        pytest.param({"turn_start_threshold": 0.49}, id="low-start-threshold"),
+        pytest.param({"turn_eager_end_threshold": 0.61}, id="high-eager-threshold"),
+        pytest.param({"turn_end_threshold": 0.01}, id="low-end-threshold"),
+        pytest.param({"turn_end_timeout_ms": 639}, id="short-end-timeout"),
+        pytest.param({"unknown": True}, id="unknown-field"),
     ],
 )
 def test_cartesia_stt_config_rejects_invalid_values(

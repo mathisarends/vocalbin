@@ -3,6 +3,7 @@ import pytest
 from vocalbin.deepgram import (
     AudioContainer,
     AudioEncoding,
+    FlushMode,
     SpeechToTextConfig,
     SpeechToTextModel,
     StreamingSpeechToTextConfig,
@@ -84,11 +85,18 @@ def test_deepgram_streaming_stt_config_rejects_hints_for_the_english_model(
         StreamingSpeechToTextConfig(language_hints=["de"], **options)
 
 
-def test_deepgram_streaming_stt_config_rejects_out_of_range_thresholds() -> None:
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({"eot_threshold": 0.95}, id="high-threshold"),
+        pytest.param({"eot_timeout_ms": 100}, id="short-timeout"),
+    ],
+)
+def test_deepgram_streaming_stt_config_rejects_out_of_range_thresholds(
+    options: dict[str, object],
+) -> None:
     with pytest.raises(ValueError):
-        StreamingSpeechToTextConfig(eot_threshold=0.95)
-    with pytest.raises(ValueError):
-        StreamingSpeechToTextConfig(eot_timeout_ms=100)
+        StreamingSpeechToTextConfig(**options)
 
 
 def test_deepgram_tts_config_defaults_to_aura_2() -> None:
@@ -107,7 +115,11 @@ def test_deepgram_aura_does_not_accept_the_flux_sample_rate() -> None:
 
 @pytest.mark.parametrize(
     "options",
-    [{"speed": 0.9}, {"expressivity": 0}, {"normalize_volume": False}],
+    [
+        pytest.param({"speed": 0.9}, id="speed"),
+        pytest.param({"expressivity": 0}, id="expressivity"),
+        pytest.param({"normalize_volume": False}, id="normalize-volume"),
+    ],
 )
 def test_deepgram_flux_controls_require_a_flux_model(
     options: dict[str, object],
@@ -192,7 +204,13 @@ def test_deepgram_tts_rejects_unknown_encoding() -> None:
         TextToSpeechConfig(encoding="unknown")
 
 
-@pytest.mark.parametrize("kwargs", [{"encoding": "linear16"}, {"sample_rate": 16000}])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"encoding": "linear16"}, id="encoding-only"),
+        pytest.param({"sample_rate": 16000}, id="sample-rate-only"),
+    ],
+)
 def test_deepgram_raw_stt_requires_complete_format(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="both encoding and sample_rate"):
         SpeechToTextConfig(**kwargs)
@@ -205,15 +223,15 @@ def test_deepgram_raw_stt_requires_positive_sample_rate() -> None:
 
 def test_deepgram_configs_are_immutable() -> None:
     with pytest.raises(ValueError, match="frozen"):
-        TextToSpeechConfig().model = "aura-2-luna-en"  # type: ignore[misc]
+        TextToSpeechConfig().model = "aura-2-luna-en"  # type: ignore[misc]  # -- The test assigns to a frozen field.
     with pytest.raises(ValueError, match="frozen"):
-        SpeechToTextConfig().language = "de"  # type: ignore[misc]
+        SpeechToTextConfig().language = "de"  # type: ignore[misc]  # -- The test assigns to a frozen field.
     with pytest.raises(ValueError, match="frozen"):
-        StreamingSpeechToTextConfig().sample_rate = 8000  # type: ignore[misc]
+        StreamingSpeechToTextConfig().sample_rate = 8000  # type: ignore[misc]  # -- The test assigns to a frozen field.
 
 
 def test_deepgram_tts_config_keeps_flush_on_out_of_requests() -> None:
-    config = TextToSpeechConfig(flush_on="chunk")
+    config = TextToSpeechConfig(flush_on=FlushMode.CHUNK)
 
     assert "flush_on" not in config.request_params()
     assert config.socket_params() == {

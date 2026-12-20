@@ -1,6 +1,6 @@
-from .client import Client
-from .credentials import Credentials
-from .stt import (
+from vocalbin.openai.client import Client
+from vocalbin.openai.credentials import Credentials
+from vocalbin.openai.stt import (
     SpeechToText,
     SpeechToTextConfig,
     SpeechToTextFormat,
@@ -9,7 +9,7 @@ from .stt import (
     StreamingSpeechToText,
     TimestampGranularity,
 )
-from .tts import (
+from vocalbin.openai.tts import (
     TextToSpeech,
     TextToSpeechConfig,
     TextToSpeechFormat,

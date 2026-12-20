@@ -56,7 +56,7 @@ their timings) and `end_of_turn_confidence`, so code written against
 
 `flux-general-multi` follows several languages on one connection.
 `language_hints` narrow down which ones to expect, and every turn reports what
-was heard in `languages`. `flux-general-en` rejects hints before connecting.
+was heard in `languages` and the hints in effect in `languages_hinted`. `flux-general-en` rejects hints before connecting.
 
 ```python
 from collections.abc import AsyncIterator
@@ -118,15 +118,17 @@ omits the playback offset.
 ### Flushing
 
 For text chunks, `flush_on` decides when vocalbin sends a flush:
-`"end"` (default) once at the end, `"first_chunk"` additionally right after the
-first chunk, `"chunk"` after every chunk. `session()` ignores `flush_on` and
+`FlushMode.END` (default) once at the end, `FlushMode.FIRST_CHUNK` additionally
+right after the first chunk, `FlushMode.CHUNK` after every chunk. `session()` ignores `flush_on` and
 synthesizes exactly where you call `flush()`.
 
 Flux can produce audio before a flush. Each flush ends a Flux turn, and the
 stream yields all of that turn's audio before it counts the turn as complete.
 
 ```python
-tts = client.tts(flush_on="first_chunk")
+from vocalbin.deepgram import FlushMode
+
+tts = client.tts(flush_on=FlushMode.FIRST_CHUNK)
 async with tts.stream(phrase_stream) as speech:
     async for chunk in speech:
         await send_to_player(chunk)
@@ -135,7 +137,7 @@ async with tts.stream(phrase_stream) as speech:
 [Deepgram limits Aura flushes to 20 per 60 seconds](https://developers.deepgram.com/docs/tts-ws-flush).
 vocalbin waits when that budget is exhausted, across all Aura streams of one
 client. Feed phrases rather than individual LLM tokens, especially with
-`flush_on="chunk"`; frequent flushes can affect speech naturalness.
+`flush_on=FlushMode.CHUNK`; frequent flushes can affect speech naturalness.
 
 [The latency guide](../guides/latency.md) compares the policies.
 

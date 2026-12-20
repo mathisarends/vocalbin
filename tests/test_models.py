@@ -133,16 +133,32 @@ def test_speech_to_text_config_serializes_for_openai() -> None:
     }
 
 
-def test_request_field_constraints_and_unknown_fields() -> None:
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"temperature": 1.1}, id="high-temperature"),
+        pytest.param({"unknown": True}, id="unknown-field"),
+    ],
+)
+def test_speech_to_text_config_rejects_invalid_fields(
+    fields: dict[str, object],
+) -> None:
     with pytest.raises(ValidationError):
-        SpeechToTextConfig(temperature=1.1)
-    with pytest.raises(ValidationError):
-        SpeechToTextConfig.model_validate({"unknown": True})
+        SpeechToTextConfig.model_validate(fields)
 
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"speed": 0.24}, id="slow-speed"),
+        pytest.param({"unknown": True}, id="unknown-field"),
+    ],
+)
+def test_text_to_speech_config_rejects_invalid_fields(
+    fields: dict[str, object],
+) -> None:
     with pytest.raises(ValidationError):
-        TextToSpeechConfig(speed=0.24)
-    with pytest.raises(ValidationError):
-        TextToSpeechConfig.model_validate({"unknown": True})
+        TextToSpeechConfig.model_validate(fields)
 
 
 def test_requests_forward_unknown_model_and_voice_ids() -> None:

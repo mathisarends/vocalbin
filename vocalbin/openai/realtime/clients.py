@@ -1,6 +1,4 @@
 import asyncio
-import importlib
-import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from types import TracebackType
@@ -23,7 +21,6 @@ from vocalbin.openai.realtime.events import (
     TranslationEvent,
 )
 from vocalbin.openai.realtime.messages import (
-    RealtimeClientMessage,
     RealtimeSessionUpdate,
     RealtimeTranscriptionAudioClear,
     RealtimeTranscriptionAudioCommit,
@@ -38,23 +35,13 @@ from vocalbin.openai.realtime.models import (
     TranslationConfig,
     TranslationOptions,
 )
-from vocalbin.openai.realtime.resampling import _PcmResampler
+from vocalbin.openai.realtime.resampling import PcmResampler
+from vocalbin.openai.realtime.websocket import RealtimeWebSocket
 
 _FINAL_COMMIT_ID = "vocalbin-final-commit"
 
 
-async def _connect_websocket(url: str, headers: dict[str, str]) -> Any:
-    try:
-        connect = importlib.import_module("websockets.asyncio.client").connect
-    except ImportError as exc:
-        raise ImportError(
-            "Realtime services require the 'realtime' extra: "
-            "pip install 'vocalbin[realtime]'"
-        ) from exc
-    return await connect(url, additional_headers=headers)
-
-
-class Provider(ports.Provider):
+class OpenAIProvider(ports.Provider):
     def __init__(
         self,
         api_key: str | None = None,
@@ -62,12 +49,10 @@ class Provider(ports.Provider):
         safety_identifier: str | None = None,
         base_url: str = "wss://api.openai.com/v1/realtime",
     ) -> None:
-        if safety_identifier is not None and not safety_identifier.strip():
-            raise ValueError("safety_identifier must not be blank")
+        self._safety_identifier = _validate_safety_identifier(safety_identifier)
         self._api_key = (
             api_key if api_key is not None else Credentials().api_key.get_secret_value()
         )
-        self._safety_identifier = safety_identifier
         self._base_url = base_url.rstrip("/")
 
     def build_url(
@@ -88,62 +73,22 @@ class Provider(ports.Provider):
         return headers
 
 
+def _validate_safety_identifier(value: str | None) -> str | None:
+    if value is not None and not value.strip():
+        raise ValueError("safety_identifier must not be blank")
+    return value
+
+
 def _resolve_provider(
     provider: ports.Provider | None,
     api_key: str | None,
     safety_identifier: str | None,
 ) -> ports.Provider:
     if provider is None:
-        return Provider(api_key, safety_identifier=safety_identifier)
+        return OpenAIProvider(api_key, safety_identifier=safety_identifier)
     if api_key is not None or safety_identifier is not None:
         raise ValueError("Pass either 'provider' or OpenAI credentials, not both.")
     return provider
-
-
-class _RealtimeWebSocket:
-    def __init__(
-        self,
-        provider: ports.Provider,
-        session_type: SessionType,
-        model: str,
-    ) -> None:
-        self._provider = provider
-        self._session_type = session_type
-        self._model = model
-        self._connection: Any | None = None
-
-    @property
-    def is_connected(self) -> bool:
-        return self._connection is not None
-
-    async def connect(self) -> None:
-        if self._connection is not None:
-            await self.close()
-        self._connection = await _connect_websocket(
-            self._provider.build_url(self._session_type, self._model),
-            self._provider.build_headers(),
-        )
-
-    async def send(self, message: RealtimeClientMessage) -> None:
-        if self._connection is None:
-            raise RuntimeError("Realtime session is not connected.")
-        await self._connection.send(json.dumps(message.model_dump(mode="json")))
-
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
-        if self._connection is None:
-            raise RuntimeError("Realtime session is not connected.")
-        async for message in self._connection:
-            payload = json.loads(message)
-            if not isinstance(payload, dict):
-                raise ValueError("Realtime server event must be a JSON object.")
-            yield payload
-
-    async def close(self) -> None:
-        if self._connection is None:
-            return
-        connection = self._connection
-        self._connection = None
-        await connection.close()
 
 
 class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
@@ -156,7 +101,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         provider: ports.Provider,
         model: str,
     ) -> None:
-        self._resampler: _PcmResampler | None = None
+        self._resampler: PcmResampler | None = None
         self._audio_send_lock = asyncio.Lock()
         self._startup_task: asyncio.Task[None] | None = None
         self._stop_lock = asyncio.Lock()
@@ -165,7 +110,7 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         self._audio_input = (
             audio_input if audio_input is not None else MicrophoneInput()
         )
-        self._connection = _RealtimeWebSocket(provider, spec.session_type, model)
+        self._connection = RealtimeWebSocket(provider, spec.session_type, model)
         self._sender_task: asyncio.Task[None] | None = None
         self._sender_error: Exception | None = None
         self._stream_taken = False
@@ -213,15 +158,6 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
                     self._sender_task = None
                     await self._connection.close()
 
-    async def _start(self) -> None:
-        sample_rate = self._audio_input.sample_rate
-        if sample_rate != PCM_SAMPLE_RATE:
-            self._resampler = await asyncio.to_thread(_PcmResampler, sample_rate)
-        await self._connection.connect()
-        await self._connection.send(self._session_update)
-        await self._audio_input.start()
-        self._session_started = True
-
     async def _stream_events(self) -> AsyncIterator[EventT]:
         if self._stop_called:
             return
@@ -256,6 +192,15 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         if final_event is not None:
             yield final_event
 
+    async def _start(self) -> None:
+        sample_rate = self._audio_input.sample_rate
+        if sample_rate != PCM_SAMPLE_RATE:
+            self._resampler = await asyncio.to_thread(PcmResampler, sample_rate)
+        await self._connection.connect()
+        await self._connection.send(self._session_update)
+        await self._audio_input.start()
+        self._session_started = True
+
     def _parse_event(self, payload: dict[str, Any]) -> EventT | None:
         return self._spec.parse_event(payload)
 
@@ -263,17 +208,6 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
         return event is not None and self._spec.is_final_event(
             event, input_finished=self._input_finished
         )
-
-    async def _finish_input(self) -> None:
-        await self._connection.send(self._spec.input_finished())
-
-    async def _send_chunk(self, chunk: bytes) -> None:
-        if chunk:
-            await self._connection.send(self._spec.audio_append.from_audio(chunk))
-
-    async def _drain_resampler(self) -> None:
-        if self._resampler is not None:
-            await self._send_chunk(self._resampler.drain())
 
     async def _send_audio(self) -> None:
         try:
@@ -291,10 +225,23 @@ class _RealtimeStreamer[EventT: (TranscriptionEvent, TranslationEvent)]:
                     await self._finish_input()
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
-            # Close the socket to wake the receiver so it can raise the sender's error.
+        except Exception as exc:  # noqa: BLE001 -- The event stream raises it again.
             self._sender_error = exc
-            await self._connection.close()
+            await self._wake_receiver()
+
+    async def _wake_receiver(self) -> None:
+        await self._connection.close()
+
+    async def _finish_input(self) -> None:
+        await self._connection.send(self._spec.input_finished())
+
+    async def _drain_resampler(self) -> None:
+        if self._resampler is not None:
+            await self._send_chunk(self._resampler.drain())
+
+    async def _send_chunk(self, chunk: bytes) -> None:
+        if chunk:
+            await self._connection.send(self._spec.append_message(chunk))
 
 
 class Transcriber(
@@ -363,14 +310,7 @@ class Transcriber(
             case "conversation.item.input_audio_transcription.failed":
                 raise RuntimeError(payload["error"]["message"])
         event = self._spec.parse_event(payload)
-        # Server-side VAD can commit before the final manual commit arrives.
-        if (
-            isinstance(event, Error)
-            and event.error.event_id == _FINAL_COMMIT_ID
-            and event.error.code == "input_audio_buffer_commit_empty"
-        ):
-            return None
-        return event
+        return None if _is_redundant_final_commit(event) else event
 
     def _is_first_turn_event(self, payload: dict[str, Any]) -> bool:
         match payload.get("type"):
@@ -379,7 +319,6 @@ class Transcriber(
                     return False
                 self._turn_started = True
             case "input_audio_buffer.committed" if self._turn_item_id is None:
-                # Manual commits during VAD can assign a different item ID.
                 self._turn_item_id = payload["item_id"]
         return (
             self._turn_item_id is None
@@ -400,9 +339,18 @@ class Transcriber(
             return
         event_id = _FINAL_COMMIT_ID if self.options.turn_detection is not None else None
         await self._commit_audio(event_id=event_id)
-        # The clear acknowledgement is a barrier after the final commit. Drain
-        # every committed item, whose transcription may complete out of order.
+        await self._request_drain_barrier()
+
+    async def _request_drain_barrier(self) -> None:
         await self._connection.send(RealtimeTranscriptionAudioClear())
+
+
+def _is_redundant_final_commit(event: TranscriptionEvent | None) -> bool:
+    return (
+        isinstance(event, Error)
+        and event.error.event_id == _FINAL_COMMIT_ID
+        and event.error.code == "input_audio_buffer_commit_empty"
+    )
 
 
 class Translator(

@@ -15,6 +15,7 @@ from vocalbin.tasks import stop_task
 from vocalbin.text import validate_text
 
 if TYPE_CHECKING:
+    from cartesia import AsyncCartesia
     from cartesia.resources.tts import AsyncWebSocketContext
 
     from vocalbin.cartesia.client import Client
@@ -40,7 +41,7 @@ class TextToSpeech(
         config = self._resolve(overrides)
         validate_text(text)
         with translate_errors(TextToSpeechError):
-            result = await self._client.sdk.tts.generate(
+            result = await self._sdk.tts.generate(
                 transcript=text, **config.request_params()
             )
             data = await result.read()
@@ -51,7 +52,6 @@ class TextToSpeech(
         text: str | AsyncIterable[str],
         **overrides: Unpack[TextToSpeechOptions],
     ) -> SpeechStream:
-        """Stream audio for a text, or for text chunks as they become available."""
         config = _streaming_config(self._resolve(overrides))
         if isinstance(text, str):
             text = _single_chunk(validate_text(text))
@@ -63,24 +63,26 @@ class TextToSpeech(
             lambda text: self._synthesize(config, text), config.audio_format
         )
 
+    @property
+    def _sdk(self) -> AsyncCartesia:
+        return self._client.sdk
+
     async def _synthesize(
         self, config: TextToSpeechConfig, text: AsyncIterable[str | Flush]
     ) -> AsyncGenerator[bytes]:
         connection = await self._client._open_tts_socket()
         context = connection.context(
-            timeout=config.timeout,
+            timeout=config.timeout_seconds,
             max_buffer_delay_ms=config.max_buffer_delay_ms,
             **config.request_params(),
         )
-        # Cartesia 3.x routes messages to per-context queues, but a socket close
-        # only stops its listener. The receive iterator has no disconnect signal.
         socket = connection._connection
         disconnected = asyncio.create_task(socket.wait_closed())
         sender = asyncio.create_task(_send_text(context, text))
         responses = context.receive().__aiter__()
         receiver = asyncio.ensure_future(anext(responses))
         sender_pending = True
-        terminal_event = False
+        generation_ended = False
 
         try:
             while True:
@@ -115,9 +117,8 @@ class TextToSpeech(
                     if audio := event.audio:
                         yield audio
                 elif event.type in ("done", "error"):
-                    terminal_event = True
-                    # The SDK unregisters this context after its terminal yield.
-                    await anext(responses, None)
+                    generation_ended = True
+                    await _let_sdk_unregister_context(responses)
                     if event.type == "done":
                         break
                     raise TextToSpeechError(
@@ -134,8 +135,7 @@ class TextToSpeech(
             await stop_task(disconnected)
             if socket.state.name != "OPEN":
                 await self._client._discard_tts_socket(connection)
-            elif not terminal_event:
-                # Stops generation on the server when the consumer leaves early.
+            elif not generation_ended:
                 await context.cancel()
 
 
@@ -152,6 +152,10 @@ async def _send_text(
     if not sent_text:
         raise ValueError("The text stream must contain at least one non-empty chunk.")
     await context.no_more_inputs()
+
+
+async def _let_sdk_unregister_context(responses: AsyncIterator[Any]) -> None:
+    await anext(responses, None)
 
 
 async def _single_chunk(text: str) -> AsyncIterator[str]:

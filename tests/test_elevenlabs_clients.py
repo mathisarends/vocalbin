@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -22,6 +23,7 @@ from vocalbin.elevenlabs import (
     OutputFormat,
     SpeechToTextConfig,
     SpeechToTextOptions,
+    TextToSpeech,
     TextToSpeechConfig,
     TextToSpeechOptions,
 )
@@ -154,25 +156,37 @@ class AudioChunks(httpx2.AsyncByteStream):
         self.closed = True
 
 
-@pytest.mark.parametrize("early_exit", [False, True])
-async def test_stream(early_exit: bool) -> None:
-    audio = AudioChunks()
-
+@asynccontextmanager
+async def streaming_tts(audio: AudioChunks) -> AsyncIterator[TextToSpeech]:
     def handle(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/v1/text-to-speech/voice/stream"
         assert request.url.params["output_format"] == "mp3_44100_128"
         return httpx2.Response(200, stream=audio)
 
     async with http_client(handle) as http:
-        tts = Client(http_client=http).tts(voice_id="voice")
+        yield Client(http_client=http).tts(voice_id="voice")
+
+
+async def test_stream() -> None:
+    audio = AudioChunks()
+
+    async with streaming_tts(audio) as tts:
         async with tts.stream("hello") as speech:
             assert speech.format == AudioFormat(Encoding.MP3, 44100)
             assert await anext(speech) == b"first" and not audio.closed
-            if not early_exit:
-                assert [chunk async for chunk in speech] == [b"last"]
+            assert [chunk async for chunk in speech] == [b"last"]
         assert audio.closed
         with pytest.raises(ValueError, match="blank"):
             tts.stream(" ")
+
+
+async def test_stream_closes_the_response_on_early_exit() -> None:
+    audio = AudioChunks()
+
+    async with streaming_tts(audio) as tts:
+        async with tts.stream("hello") as speech:
+            assert await anext(speech) == b"first" and not audio.closed
+        assert audio.closed
 
 
 @pytest.mark.parametrize("language_code", [None, "de"])

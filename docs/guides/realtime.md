@@ -135,4 +135,4 @@ of the microphone input.
 
 The ports `AudioInput`, `Provider`, `Transcription` and `Translation` live in
 `vocalbin.openai.realtime.ports`. Implement `Provider` to change how the WebSocket
-URL and headers are built.
+URL and headers are built; `realtime.OpenAIProvider` is the built-in one.
