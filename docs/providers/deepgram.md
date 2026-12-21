@@ -106,14 +106,18 @@ See the [Flux TTS migration guide](../guides/migrate-to-flux-tts.md) for upgrade
 steps and example voices.
 
 Deepgram fixes voice and audio format per socket and carries one request at a
-time. Without `connect()`, every stream opens and closes its own socket. After
-`tts.connect()`, streams with exactly that handle's options reuse one socket
-and run one after another; other options still use their own socket. Connect a
-second handle (`tts.with_options(...)`) to keep a second voice warm. An error,
-a cancellation or an early exit discards the socket so the next request starts
-cleanly. For an unfinished Flux stream, vocalbin sends `Interrupt` before
-closing. Playback position belongs to the audio player, so this interrupt
-omits the playback offset.
+time:
+
+- Without `connect()`, every stream opens and closes its own socket.
+- After `tts.connect()`, streams with exactly that handle's options reuse one
+  socket and run one after another; other options still use their own socket.
+  Connect a second handle (`tts.with_options(...)`) to keep a second voice warm.
+- An error, a cancellation or an early exit discards the socket so the next
+  request starts cleanly.
+
+For an unfinished Flux stream, vocalbin sends `Interrupt` before closing.
+Playback position belongs to the audio player, so this interrupt omits the
+playback offset.
 
 ### Flushing
 

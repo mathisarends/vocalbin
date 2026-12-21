@@ -26,12 +26,15 @@ async with Client() as client:
 ```
 
 Deepgram fixes voice and audio format per socket and carries one request at a
-time. After `tts.connect()`, streams with exactly that handle's options reuse
-one socket and are serialized on it. Streams with other options open and close
-their own socket, as every stream does without `connect()`; connect a second
-handle to keep another voice warm. Cancellation, an error, or leaving a stream
-early discards its socket. The next request reconnects; requests that fail
-after sending text are not automatically replayed.
+time:
+
+- After `tts.connect()`, streams with exactly that handle's options reuse one
+  socket and are serialized on it.
+- Streams with other options open and close their own socket, as every stream
+  does without `connect()`. Connect a second handle to keep another voice warm.
+- Cancellation, an error, or leaving a stream early discards its socket. The
+  next request reconnects; requests that fail after sending text are not
+  automatically replayed.
 
 Cartesia supports multiple contexts on one connection. `client.connect()`
 prepares the socket all later streams share, and leaving a stream early cancels

@@ -12,10 +12,8 @@ project:
       reason: Benchmark and voice generation scripts are development tools.
 
 architecture:
-  default_third_party: deny
   import_graph:
     transitive: true
-    cycles: [modules]
     # Handles refer back to their owning client only in type annotations.
     type_checking_cycles: ignore
   layers:
@@ -102,18 +100,21 @@ architecture:
       min_importers_to_export: 2
       min_imports_to_bundle: 2
 
+docs:
+  markdown: [README.md, CONTRIBUTING.md, vision.md, "docs/**/*.md"]
+  budgets:
+    README.md: 1000
+    CONTRIBUTING.md: 600
+    vision.md: 800
+    docs/index.md: 400
+    "docs/benchmarks/*.md": 1000
+    "docs/contributing/*.md": 1500
+    "docs/guides/*.md": 1200
+    "docs/providers/*.md": 1000
+    "docs/reference/*.md": 800
+
 style:
-  future_annotations: when-needed
   imports: {style: absolute}
-  private_modules: forbid
-  forbidden_names: [utils, util, helpers, helper, common, misc, shared, stuff]
-  type_dispatch: {style: match, min_branches: 2}
-  dataclass_options: [frozen, slots]
-  str_enum_values: explicit
-  reexports: all
-  module_logger_name: logger
-  ordering: {constants_first: true}
-  file_naming: {yaml_extension: yml}
   navigation:
     namespace_types:
       - cartesia.AsyncCartesia
@@ -126,135 +127,13 @@ style:
     allow: [ImportError, RuntimeError, ValueError]
 
 rules:
-  architecture/eager-optional-import: error
-  architecture/forbidden-importer: error
-  architecture/forbidden-layer-dependency: error
-  architecture/import-cycle: error
-  architecture/unclassified-module: error
-  architecture/uncovered-source: error
-  architecture/unknown-layer: error
-
-  api/deep-reexport: error
   api/excess-package-import-paths: error
-  api/foreign-reexport: error
-  api/misplaced-dunder-all: error
   api/missing-facade-export: error
-  api/missing-required-module: error
-  api/prefer-facade-import: error
-  api/reexport-convention: error
-  api/reexport-only-module: error
-
-  complexity/duplicate-function: error
-  complexity/duplicate-parameter-group: error
-  complexity/excess-attribute-depth: error
-  complexity/excess-boolean-nesting: error
-  complexity/excess-boolean-terms: error
-  complexity/excess-comprehension-steps: {severity: error, max: 1}
-  complexity/excess-constructor-decisions: {severity: error, max: 2}
-  complexity/excess-constructor-parameters: error
-  complexity/excess-module-imports: {severity: error, max: 10}
-  complexity/excess-positional-parameters: {severity: error, max: 3}
-  complexity/excess-private-definitions: {severity: error, max: 12}
-  complexity/forbidden-generator-unpacking: error
-  complexity/forbidden-nested-conditional: error
-  complexity/inline-call-argument: error
-  complexity/inline-constructor-receiver: error
-  complexity/repeated-numeric-factor: error
-  complexity/unused-definition: error
-
-  idioms/bundled-instance-assignment: error
-  idioms/conditional-dict-unpacking: error
-  idioms/duplicate-narrowing-assert: error
-  idioms/fallback-on-falsy-value: error
-  idioms/inline-dict-lookup: error
-  idioms/loop-invariant-collection: error
-  idioms/prefer-callable-instance: error
-  idioms/prefer-explicit-else: error
-  idioms/prefer-match-type-dispatch: error
-  idioms/redundant-getattr: error
-  idioms/redundant-name-alias: error
-
-  layout/callee-before-caller: error
-  layout/definition-order: error
-  layout/misplaced-module-logger: error
-  layout/misplaced-private-constant: error
-  layout/misplaced-static-helper: error
-  layout/missing-interface-docstring: error
-  layout/redundant-comment: error
-  layout/redundant-module-name: error
-
-  modeling/anonymous-dict-return: error
-  modeling/anonymous-tuple-record: error
-  modeling/dataclass-field-mutation: error
-  modeling/duplicate-class-name: error
-  modeling/excess-literal-key-lookups: error
-  modeling/forbidden-class-affix: error
-  modeling/implicit-duration-unit: error
-  modeling/missing-dataclass-option: error
-  modeling/mutable-field-in-frozen-dataclass: error
-  modeling/parallel-mapping-fields: error
-  modeling/parallel-record-fields: error
   modeling/prefer-domain-exception: error
-  modeling/prefer-error-name: error
-  modeling/prefer-str-enum-alias: error
-  modeling/prefer-str-enum-discriminator: error
-  modeling/prefer-str-enum-dispatch: error
-  modeling/redundant-str-enum-value: error
-  modeling/str-enum-value-convention: error
-
-  pydantic/forbidden-settings-default: error
-  pydantic/prefer-model: error
-  pydantic/prefer-secret-type: error
-
-  typing/deprecated-async-contextmanager-return: error
-  typing/duplicate-literal-type: error
-  typing/implicit-keyword-contract: error
-  typing/literal-duplicates-enum: error
-  typing/prefer-inline-type-parameters: error
-  typing/prefer-named-mapping-key: error
-  typing/prefer-narrow-string-parameter: error
-  typing/prefer-unquoted-annotations: error
-  typing/redundant-future-annotations: error
-  typing/untyped-dict-field: error
-  typing/untyped-dict-return: error
-
-  visibility/foreign-private-access: error
-  visibility/prefer-private-symbol: error
-  visibility/redundant-private-delegate: error
-
-  tests/bundled-exception-cases: error
-  tests/duplicate-test-double: error
-  tests/echoed-expectation: error
-  tests/elapsed-time-assertion: error
-  tests/excess-patches: {severity: error, max: 2}
-  tests/fixture-shadowing: error
-  tests/independent-case-loop: {severity: error, exception_loops: true}
-  tests/inline-cleanup: error
-  tests/missing-await-assertion: error
-  tests/missing-case-id: {severity: error, max_string_length: 100}
-  tests/missing-mock-spec: error
-  tests/missing-outcome-check: error
-  tests/missing-skip-reason: error
-  tests/nondeterministic-data: error
-  tests/opaque-assertion: error
-  tests/parameter-dependent-branch: {severity: error, expected_values: true}
-  tests/private-access: error
-  tests/real-time-wait: error
-  tests/redundant-parametrization: error
-  tests/string-patch-target: error
-  tests/stubbed-subject: error
-  tests/unbounded-wait: {severity: error, polling_loops: true}
-  tests/vacuous-assertion: error
-
-  docs/excess-instruction-words: {severity: error, max: 230}
-
-  meta/missing-rule-policy: error
-  meta/missing-suppression-reason: error
-  meta/missing-tool-suppression-reason: error
-  meta/resolved-debt: error
-  meta/uncovered-package-facade: error
-  meta/unused-allowance: error
-  meta/unused-suppression: error
+  layout/duplicate-module-prefix: error
+  layout/excess-module-name-parts: error
+  docs/missing-document-budget: error
+  docs/excess-paragraph-words: {severity: error, max: 75}
 
 ignore:
   - rule: pydantic/prefer-model
