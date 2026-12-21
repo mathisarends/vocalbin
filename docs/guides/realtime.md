@@ -113,8 +113,9 @@ Chinese, German, Korean, Hindi, Indonesian, Vietnamese, and Italian.
 The default `MicrophoneInput` sends raw 24 kHz mono PCM16 chunks. Pass a
 `ports.AudioInput` implementation, or wrap an async byte source with
 `AudioStreamInput`, when audio already comes from a media pipeline. Custom audio
-sources should provide mono PCM16 with complete samples in each chunk. The
-default rate is 24 kHz. For 16 kHz audio, use
+sources should provide mono PCM16 with complete samples in each chunk.
+
+The default rate is 24 kHz. For 16 kHz audio, use
 `AudioStreamInput(source, sample_rate=16_000)` or override the `sample_rate`
 property on a custom `AudioInput`. Both realtime services convert other input
 rates to 24 kHz. Install `vocalbin[audio]` to enable resampling.
@@ -123,13 +124,14 @@ The microphone default is 4,800 samples (200 ms at 24 kHz). Set
 `MicrophoneInput(chunk_duration_ms=40)` for smaller input batches, or use 20 ms
 when the device and application can keep up. Shorter batches increase scheduling
 and network-message overhead; measure end-to-end latency with the actual device.
-`chunk_duration_ms` and `chunk_size` are mutually exclusive. The read-only
-`sample_rate`, `chunk_size`, and `chunk_duration_ms` properties describe the
-resolved capture settings, including rounding to whole samples. If your device
-runs at a different rate, pass it explicitly, for example
-`MicrophoneInput(sample_rate=48_000, chunk_duration_ms=40)`.
-`overflow_count` counts reads with driver-reported sample loss over the lifetime
-of the microphone input.
+
+- `chunk_duration_ms` and `chunk_size` are mutually exclusive.
+- The read-only `sample_rate`, `chunk_size`, and `chunk_duration_ms` properties
+  describe the resolved capture settings, including rounding to whole samples.
+- If your device runs at a different rate, pass it explicitly, for example
+  `MicrophoneInput(sample_rate=48_000, chunk_duration_ms=40)`.
+- `overflow_count` counts reads with driver-reported sample loss over the
+  lifetime of the microphone input.
 
 ## Extension points
 

@@ -42,6 +42,11 @@
 
 - Warnings from Deepgram Flux text to speech are logged by
   `vocalbin.deepgram.tts.connection` instead of `vocalbin.deepgram.tts.client`.
+- Development checks use Smelt 0.31.0 and its House Policy. Every Markdown page in
+  `README.md`, `CONTRIBUTING.md`, `vision.md` and `docs/` has a word budget, and
+  no paragraph exceeds 75 words. Module filenames have at most two parts, and
+  sibling modules imported together do not share a prefix. The public API is
+  unchanged.
 
 ## [0.11.0] - 2026-12-08
 
