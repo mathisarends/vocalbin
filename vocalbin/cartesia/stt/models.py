@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Self, TypedDict
 
@@ -21,7 +22,7 @@ class SpeechToTextOptions(TypedDict, total=False):
     model: SpeechToTextModel | str
     encoding: SpeechToTextEncoding
     sample_rate: int
-    keyterms: list[str] | None
+    keyterms: Sequence[str] | None
     turn_start_threshold: float | None
     turn_eager_end_threshold: float | None
     turn_end_threshold: float | None
@@ -34,7 +35,7 @@ class SpeechToTextConfig(BaseModel):
     model: SpeechToTextModel | str = SpeechToTextModel.INK_2
     encoding: SpeechToTextEncoding = SpeechToTextEncoding.PCM_S16LE
     sample_rate: int = Field(default=16000, gt=0)
-    keyterms: list[str] | None = Field(
+    keyterms: tuple[str, ...] | None = Field(
         default=None,
         max_length=100,
         serialization_alias="keyterm",
@@ -46,7 +47,9 @@ class SpeechToTextConfig(BaseModel):
 
     @field_validator("keyterms")
     @classmethod
-    def keyterms_must_be_valid(cls, value: list[str] | None) -> list[str] | None:
+    def keyterms_must_be_valid(
+        cls, value: tuple[str, ...] | None
+    ) -> tuple[str, ...] | None:
         if value is None:
             return None
         if any(not keyterm.strip() for keyterm in value):

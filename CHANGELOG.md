@@ -33,6 +33,15 @@
 - `cartesia.TextToSpeechConfig.request_params()` and
   `piper.TextToSpeechConfig.synthesis_params()` return a `TypedDict` instead of
   `dict[str, Any]`. The keys and values are unchanged.
+- List options of the speech-to-text configurations are tuples, so a validated
+  configuration can no longer be changed in place: `keyterms` in
+  `cartesia.SpeechToTextConfig`, `deepgram.SpeechToTextConfig` and
+  `deepgram.StreamingSpeechToTextConfig`, `language_hints` in the latter, and
+  `timestamp_granularities` and `include` in `openai.SpeechToTextConfig`.
+  `client.stt(keyterms=[...])`, `with_options()` and calls still take lists, and now
+  any other sequence. A configuration class you construct yourself accepts a list at
+  run time, but type checkers expect a tuple. `handle.options.keyterms` returns a
+  tuple, which does not equal a list. Requests to the providers are unchanged.
 
 ### Added
 

@@ -41,7 +41,7 @@ def test_timestamp_granularities_require_whisper_verbose_json() -> None:
         response_format=SpeechToTextFormat.VERBOSE_JSON,
         timestamp_granularities=[TimestampGranularity.WORD],
     )
-    assert config.timestamp_granularities == [TimestampGranularity.WORD]
+    assert config.timestamp_granularities == (TimestampGranularity.WORD,)
 
     with pytest.raises(ValidationError, match="response_format='verbose_json'"):
         SpeechToTextConfig(
@@ -64,7 +64,7 @@ def test_logprobs_require_gpt_json_response() -> None:
         )
 
     config = SpeechToTextConfig(include=["logprobs"])
-    assert config.include == ["logprobs"]
+    assert config.include == ("logprobs",)
 
 
 @pytest.mark.parametrize(

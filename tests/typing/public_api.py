@@ -125,6 +125,8 @@ async def cartesia_client_calls(
     stt = client.stt(sample_rate=16000)
     assert_type(stt, cartesia.SpeechToText)
     assert_type(stt.listen(audio, keyterms=["vocalbin"]), Stream[events.Event])
+    assert_type(stt.options.keyterms, tuple[str, ...] | None)
+    assert_type(stt.with_options(keyterms=stt.options.keyterms), cartesia.SpeechToText)
     incremental: vocalbin.IncrementalTextToSpeech = tts
     streaming: vocalbin.StreamingSpeechToText = stt
     closable: AsyncClosable = client
