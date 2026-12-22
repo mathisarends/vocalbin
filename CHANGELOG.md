@@ -42,6 +42,10 @@
   any other sequence. A configuration class you construct yourself accepts a list at
   run time, but type checkers expect a tuple. `handle.options.keyterms` returns a
   tuple, which does not equal a list. Requests to the providers are unchanged.
+- `logprobs` of `realtime.events.TranscriptDelta` and `TranscriptCompleted` and
+  `bytes` of `realtime.events.Logprob` are tuples instead of lists. Iterating,
+  indexing and JSON output are unchanged. Replace comparisons with a list, and copy
+  with `list(event.logprobs)` before you change the values.
 
 ### Added
 

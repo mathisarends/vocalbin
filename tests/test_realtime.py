@@ -364,7 +364,7 @@ async def test_realtime_transcriber_streams_and_maps_events(
                 "event_id": "evt-1",
                 "item_id": "item-1",
                 "delta": "Hal",
-                "logprobs": [{"token": "Hal", "logprob": -0.1}],
+                "logprobs": [{"token": "Hal", "logprob": -0.1, "bytes": [72, 97]}],
             },
             {
                 "type": "input_audio_buffer.speech_started",
@@ -412,9 +412,9 @@ async def test_realtime_transcriber_streams_and_maps_events(
     assert isinstance(received_events[0], realtime.events.SessionConnected)
     assert isinstance(received_events[1], realtime.events.TranscriptDelta)
     assert received_events[1].delta == "Hal"
-    assert received_events[1].logprobs == [
-        realtime.events.Logprob(token="Hal", logprob=-0.1)
-    ]
+    assert received_events[1].logprobs == (
+        realtime.events.Logprob(token="Hal", logprob=-0.1, bytes=(72, 97)),
+    )
     assert isinstance(received_events[2], realtime.events.SpeechStarted)
     assert isinstance(received_events[3], realtime.events.SpeechStopped)
     assert isinstance(received_events[4], realtime.events.Error)

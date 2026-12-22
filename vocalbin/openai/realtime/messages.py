@@ -282,7 +282,7 @@ class RealtimeTranscriptDeltaEvent(RealtimeServerEvent):
     delta: str
     item_id: str
     event_id: str | None = None
-    logprobs: list[Logprob] | None = None
+    logprobs: tuple[Logprob, ...] | None = None
 
     def to_event(self) -> TranscriptDelta:
         return TranscriptDelta(
@@ -298,7 +298,7 @@ class RealtimeTranscriptCompletedEvent(RealtimeServerEvent):
     transcript: str
     item_id: str
     event_id: str | None = None
-    logprobs: list[Logprob] | None = None
+    logprobs: tuple[Logprob, ...] | None = None
     usage: dict[str, JsonValue] | None = None
 
     def to_event(self) -> TranscriptCompleted:
