@@ -22,9 +22,9 @@ def test_deepgram_stt_config_defaults_to_nova_3() -> None:
 def test_deepgram_stt_config_serializes_keyterms_as_keyterm() -> None:
     config = SpeechToTextConfig(keyterms=["vocalbin"])
 
-    assert config.model_dump(exclude_none=True, by_alias=True)["keyterm"] == [
-        "vocalbin"
-    ]
+    params = config.model_dump(exclude_none=True, mode="json", by_alias=True)
+
+    assert params["keyterm"] == ["vocalbin"]
 
 
 def test_deepgram_stt_config_rejects_blank_keyterms() -> None:

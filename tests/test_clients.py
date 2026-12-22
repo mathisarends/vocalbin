@@ -12,7 +12,7 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI, omit
 from openai.types.audio import Transcription
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from vocalbin import (
     Audio,
@@ -290,6 +290,25 @@ async def test_none_clears_an_inherited_option_for_one_call() -> None:
     assert tts.options.instructions == "Calm"
     assert "language" not in sdk.transcriptions.calls[-1]
     assert "include" not in sdk.transcriptions.calls[-1]
+
+
+async def test_json_options_are_isolated_from_callers() -> None:
+    sdk = FakeSdk(transcription=Transcription(text="Hallo"))
+    extra_body: dict[str, JsonValue] = {"tags": ["a"]}
+    stt = client_for(sdk).stt(
+        chunking_strategy={"type": "server_vad"}, extra_body=extra_body
+    )
+    extra_body["tags"] = ["b"]
+    snapshot = stt.options
+    assert isinstance(snapshot.chunking_strategy, dict)
+    assert snapshot.extra_body is not None
+    snapshot.chunking_strategy["type"] = "changed"
+    snapshot.extra_body["tags"] = ["c"]
+
+    await stt.transcribe(b"audio")
+
+    assert sdk.transcriptions.calls[-1]["chunking_strategy"] == {"type": "server_vad"}
+    assert sdk.transcriptions.calls[-1]["extra_body"] == {"tags": ["a"]}
 
 
 async def test_with_options_derives_a_handle_on_the_same_client() -> None:

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Literal, Self, TypedDict
 
@@ -40,8 +41,8 @@ class SpeechToTextOptions(TypedDict, total=False):
     language: str | None
     prompt: str | None
     temperature: float | None
-    timestamp_granularities: list[TimestampGranularity] | None
-    include: list[Literal["logprobs"]] | None
+    timestamp_granularities: Sequence[TimestampGranularity] | None
+    include: Sequence[Literal["logprobs"]] | None
     chunking_strategy: Literal["auto"] | dict[str, JsonValue] | None
     extra_body: dict[str, JsonValue] | None
 
@@ -57,8 +58,8 @@ class SpeechToTextConfig(BaseModel):
     )
     prompt: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=1)
-    timestamp_granularities: list[TimestampGranularity] | None = None
-    include: list[Literal["logprobs"]] | None = None
+    timestamp_granularities: tuple[TimestampGranularity, ...] | None = None
+    include: tuple[Literal["logprobs"], ...] | None = None
     chunking_strategy: Literal["auto"] | dict[str, JsonValue] | None = None
     extra_body: dict[str, JsonValue] | None = None
 

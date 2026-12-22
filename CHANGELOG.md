@@ -33,6 +33,19 @@
 - `cartesia.TextToSpeechConfig.request_params()` and
   `piper.TextToSpeechConfig.synthesis_params()` return a `TypedDict` instead of
   `dict[str, Any]`. The keys and values are unchanged.
+- List options of the speech-to-text configurations are tuples, so a validated
+  configuration can no longer be changed in place: `keyterms` in
+  `cartesia.SpeechToTextConfig`, `deepgram.SpeechToTextConfig` and
+  `deepgram.StreamingSpeechToTextConfig`, `language_hints` in the latter, and
+  `timestamp_granularities` and `include` in `openai.SpeechToTextConfig`.
+  `client.stt(keyterms=[...])`, `with_options()` and calls still take lists, and now
+  any other sequence. A configuration class you construct yourself accepts a list at
+  run time, but type checkers expect a tuple. `handle.options.keyterms` returns a
+  tuple, which does not equal a list. Requests to the providers are unchanged.
+- `logprobs` of `realtime.events.TranscriptDelta` and `TranscriptCompleted` and
+  `bytes` of `realtime.events.Logprob` are tuples instead of lists. Iterating,
+  indexing and JSON output are unchanged. Replace comparisons with a list, and copy
+  with `list(event.logprobs)` before you change the values.
 
 ### Added
 
@@ -42,13 +55,12 @@
 
 - Warnings from Deepgram Flux text to speech are logged by
   `vocalbin.deepgram.tts.connection` instead of `vocalbin.deepgram.tts.client`.
-- Development checks use Smelt 0.32.0 and its House Policy. Every Markdown page in
+- Development checks use Smelt 0.33.0 and its House Policy. Every Markdown page in
   `README.md`, `CONTRIBUTING.md`, `vision.md` and `docs/` has a word budget, and
   no paragraph exceeds 75 words. Module filenames have at most two parts, and
   sibling modules imported together do not share a prefix. The checks also cover
   duplicate `StrEnum`s, mutually exclusive flags, repeated `Annotated` parameters,
-  mutable fields on frozen models and discriminator names. The public API is
-  unchanged.
+  mutable fields on frozen models and discriminator names.
 
 ## [0.11.0] - 2026-12-08
 

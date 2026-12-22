@@ -14,7 +14,7 @@ class Logprob(BaseModel):
 
     token: str
     logprob: float
-    bytes: list[int] | None = None
+    bytes: tuple[int, ...] | None = None
 
 
 class ErrorDetails(BaseModel):
@@ -42,14 +42,14 @@ class TranscriptDelta(Event):
     delta: str
     item_id: str
     event_id: str | None = None
-    logprobs: list[Logprob] | None = None
+    logprobs: tuple[Logprob, ...] | None = None
 
 
 class TranscriptCompleted(Event):
     transcript: str
     item_id: str
     event_id: str | None = None
-    logprobs: list[Logprob] | None = None
+    logprobs: tuple[Logprob, ...] | None = None
     usage: dict[str, JsonValue] | None = None
 
 

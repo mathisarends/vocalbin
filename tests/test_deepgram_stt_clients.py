@@ -765,17 +765,14 @@ def test_streaming_options_are_isolated_from_caller_lists() -> None:
         model="flux-general-multi",
         language_hints=hints,
     )
-    snapshot = stt.options.language_hints
-    assert snapshot is not None
-    snapshot.append("de")
     hints.append("es")
     replacement = ["it"]
     derived = stt.with_options(language_hints=replacement)
     replacement.append("fr")
 
-    assert stt.options.language_hints == ["en"]
-    assert stt.with_options(sample_rate=48000).options.language_hints == ["en"]
-    assert derived.with_options(sample_rate=48000).options.language_hints == ["it"]
+    assert stt.options.language_hints == ("en",)
+    assert stt.with_options(sample_rate=48000).options.language_hints == ("en",)
+    assert derived.with_options(sample_rate=48000).options.language_hints == ("it",)
 
 
 async def test_deepgram_streaming_stt_releases_the_socket_with_the_stream() -> None:

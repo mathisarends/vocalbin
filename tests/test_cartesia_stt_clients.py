@@ -162,7 +162,7 @@ async def test_cartesia_stt_listen_merges_handle_and_call_options() -> None:
     assert call["sample_rate"] == 48000
     assert call["turn_end_timeout_ms"] == 640
     assert "keyterm" not in call
-    assert stt.options.keyterms == ["vocalbin"]
+    assert stt.options.keyterms == ("vocalbin",)
     assert stt.options.turn_end_timeout_ms is None
 
 
