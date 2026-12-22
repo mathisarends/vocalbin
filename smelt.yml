@@ -171,6 +171,13 @@ ignore:
   - rule: layout/forbidden-comment
     modules: [vocalbin.cartesia.generated.voices]
     reason: scripts/generate_voices.py writes the header that marks the file as generated.
-  - rule: layout/file-name-convention
-    paths: [.pre-commit-config.yaml]
-    reason: pre-commit reads its configuration only from this file name.
+  - rule: pydantic/mutable-field-in-frozen-model
+    modules: [vocalbin.openai.stt.models]
+    reason: >-
+      chunking_strategy and extra_body are open JSON that the SDK takes as dict.
+      Handles copy them on the way in and out, so callers share no state.
+  - rule: pydantic/mutable-field-in-frozen-model
+    modules: [vocalbin.openai.realtime.events, vocalbin.transcript]
+    reason: >-
+      usage and raw are provider JSON, copied by validation for a single receiver,
+      and json.dumps() rejects a read-only mapping.
