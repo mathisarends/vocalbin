@@ -115,6 +115,7 @@ docs:
 
 style:
   imports: {style: absolute}
+  discriminator_name: type
   navigation:
     namespace_types:
       - cartesia.AsyncCartesia
@@ -126,6 +127,12 @@ style:
     # Wrong arguments, wrong call order and a missing extra are caller mistakes.
     allow: [ImportError, RuntimeError, ValueError]
 
+overrides:
+  cartesia:
+    # The Cartesia API names the union field of output_format "container".
+    match: vocalbin.cartesia
+    style: {discriminator_name: container}
+
 rules:
   api/excess-package-import-paths: error
   api/missing-facade-export: error
@@ -134,6 +141,10 @@ rules:
   layout/excess-module-name-parts: error
   docs/missing-document-budget: error
   docs/excess-paragraph-words: {severity: error, max: 75}
+  modeling/duplicate-str-enum: error
+  modeling/mutually-exclusive-boolean-parameters: error
+  pydantic/mutable-field-in-frozen-model: error
+  typing/duplicate-annotated-type: error
 
 ignore:
   - rule: pydantic/prefer-model
