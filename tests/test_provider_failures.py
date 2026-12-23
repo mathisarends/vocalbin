@@ -40,17 +40,17 @@ async def spoken_text() -> AsyncIterator[str]:
     yield "Moin"
 
 
-def cartesia_client(url: str) -> cartesia.Client:
-    sdk = cartesia_sdk.AsyncCartesia(api_key="test", websocket_base_url=url)
-    return cartesia.Client(sdk_client=sdk)
+def cartesia_connection(url: str) -> Any:
+    return cartesia_sdk.AsyncCartesia(api_key="test", websocket_base_url=url)
 
 
 def cartesia_listen(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
-    return cartesia_client(url).stt().listen(audio)
+    transcriber = cartesia.Transcriber(sdk=cartesia_connection(url))
+    return transcriber.listen(LiveAudio(audio, sample_rate=16_000))
 
 
 def cartesia_speak(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
-    return cartesia_client(url).tts(voice_id="voice").stream("Moin")
+    return cartesia.Voice("voice", sdk=cartesia_connection(url)).speak("Moin")
 
 
 def deepgram_connection(url: str) -> Any:

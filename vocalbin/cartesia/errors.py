@@ -8,18 +8,19 @@ from vocalbin.errors import ProviderError
 def _sdk_errors() -> tuple[type[Exception], ...]:
     try:
         from cartesia import CartesiaError
+        from httpx import TransportError
         from websockets.exceptions import WebSocketException
     except ImportError:
         return ()
-    return (CartesiaError, WebSocketException)
+    return (CartesiaError, TransportError, WebSocketException)
 
 
 @contextmanager
-def translate_errors(error_type: type[ProviderError]) -> Iterator[None]:
+def translate_errors() -> Iterator[None]:
     try:
         yield
     except _sdk_errors() as exc:
-        raise error_type(
+        raise ProviderError(
             str(exc) or type(exc).__name__,
             provider="cartesia",
             status_code=_status_code(exc),

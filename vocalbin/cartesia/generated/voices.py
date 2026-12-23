@@ -4,7 +4,7 @@
 from enum import StrEnum
 
 
-class Voice(StrEnum):
+class VoiceId(StrEnum):
     AADHYA_SOOTHER = "f91ab3e6-5071-4e15-b016-cde6f2bcd222"
     AARAV_OLD_TIME_STORYTELLER = "39d518b7-fd0b-4676-9b8b-29d64ff31e12"
     AARTI_CONVERSATIONALIST = "9cebb910-d4b7-4a4a-85a4-12c79137724c"

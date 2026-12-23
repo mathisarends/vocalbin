@@ -75,7 +75,7 @@ architecture:
     - match: vocalbin
       required: [ports]
       min_importers_to_export: 2
-    - match: [vocalbin.cartesia, vocalbin.elevenlabs]
+    - match: vocalbin.elevenlabs
       required: [client, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
@@ -83,7 +83,7 @@ architecture:
       required: [transcriber, connection, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
-    - match: vocalbin.deepgram
+    - match: [vocalbin.cartesia, vocalbin.deepgram]
       required: [voice, transcriber, connection, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
@@ -119,12 +119,6 @@ style:
     # Wrong arguments, wrong call order and a missing extra are caller mistakes.
     allow: [ImportError, RuntimeError, ValueError]
 
-overrides:
-  cartesia:
-    # The Cartesia API names the union field of output_format "container".
-    match: vocalbin.cartesia
-    style: {discriminator_name: container}
-
 rules:
   api/excess-package-import-paths: error
   api/missing-facade-export: error
@@ -135,7 +129,8 @@ rules:
 ignore:
   - rule: pydantic/prefer-model
     modules:
-      - vocalbin.cartesia.tts.models
+      - vocalbin.cartesia.live
+      - vocalbin.cartesia.speech
       - vocalbin.deepgram.live
       - vocalbin.deepgram.recording
       - vocalbin.piper.tts.models

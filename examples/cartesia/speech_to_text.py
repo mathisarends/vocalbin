@@ -1,37 +1,40 @@
+"""Cartesia speech feeding Cartesia live transcription.
+
+Run with valid CARTESIA_API_KEY and CARTESIA_VOICE_ID environment variables:
+
+    uv run --extra cartesia python examples/cartesia/speech_to_text.py
+"""
+
 import asyncio
 import os
 from collections.abc import AsyncIterator
 
 from dotenv import load_dotenv
 
-from vocalbin import events
-from vocalbin.cartesia import Client, RawOutputFormat
+from vocalbin import LiveAudio, cartesia, events
 
 load_dotenv()
 
-SAMPLE_RATE = 16000
-CHUNK_SIZE = 3200
+CHUNK_SIZE = 4800
+CHUNK_SECONDS = 0.1
 
 
-async def paced_audio(audio: bytes) -> AsyncIterator[bytes]:
+async def at_realtime_speed(audio: bytes) -> AsyncIterator[bytes]:
     for offset in range(0, len(audio), CHUNK_SIZE):
         yield audio[offset : offset + CHUNK_SIZE]
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(CHUNK_SECONDS)
 
 
 async def main() -> None:
-    async with Client() as client:
-        tts = client.tts(
-            voice_id=os.environ["CARTESIA_VOICE_ID"],
-            language="en",
-            output_format=RawOutputFormat(sample_rate=SAMPLE_RATE),
-        )
-        speech = await tts.generate(
+    async with (
+        cartesia.Voice(os.environ["CARTESIA_VOICE_ID"], language="en") as voice,
+        cartesia.Transcriber(keyterms=["Sonic", "Ink"]) as transcriber,
+    ):
+        audio = await voice.speak(
             "Hello from Sonic 3.5. Ink 2 will transcribe this audio in real time."
         )
-
-        stt = client.stt(sample_rate=SAMPLE_RATE)
-        async with stt.listen(paced_audio(speech.data)) as turns:
+        call = LiveAudio(at_realtime_speed(audio.data), sample_rate=24_000)
+        async with transcriber.listen(call) as turns:
             async for event in turns:
                 match event:
                     case events.TurnUpdate(transcript=transcript):

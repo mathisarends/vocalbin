@@ -1,3 +1,3 @@
-from vocalbin.cartesia.generated.voices import Voice
+from vocalbin.cartesia.generated.voices import VoiceId
 
-__all__ = ["Voice"]
+__all__ = ["VoiceId"]

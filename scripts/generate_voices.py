@@ -60,7 +60,7 @@ def render(voices: Iterable[VoiceRecord]) -> str:
         "from enum import StrEnum",
         "",
         "",
-        "class Voice(StrEnum):",
+        "class VoiceId(StrEnum):",
     ]
     members = enum_members(voices)
     if not members:
