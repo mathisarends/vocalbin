@@ -23,5 +23,5 @@ def test_enum_members_are_deterministic_and_resolve_collisions() -> None:
 def test_render_creates_string_enum() -> None:
     content = render([VoiceRecord(id="voice-uuid", name="Skylar - Friendly Guide")])
 
-    assert "class Voice(StrEnum):" in content
+    assert "class VoiceId(StrEnum):" in content
     assert 'SKYLAR_FRIENDLY_GUIDE = "voice-uuid"' in content

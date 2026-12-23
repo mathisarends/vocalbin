@@ -10,6 +10,7 @@ from vocalbin import (
     Encoding,
     Speech,
     Voice,
+    cartesia,
     deepgram,
 )
 
@@ -150,6 +151,8 @@ def test_benchmark_summary_uses_median_and_nearest_rank_p95() -> None:
         pytest.param(["--timeout-seconds", "nan"], id="nan-timeout"),
         pytest.param(["--text", " "], id="blank-text"),
         pytest.param(["--first-text-delay-ms", "1"], id="delay-without-chunks"),
+        pytest.param(["--buffer-delay-ms", "5001"], id="too-long-buffer-delay"),
+        pytest.param(["--model", "a"], id="deepgram-model"),
     ],
 )
 def test_benchmark_rejects_invalid_options(extra: list[str]) -> None:
@@ -177,6 +180,15 @@ def test_benchmark_parses_incremental_text_without_loading_credentials() -> None
     ("options", "expected"),
     [
         pytest.param(
+            bench.Options(
+                "cartesia", model="sonic-3", voice="voice-id", buffer_delay_ms=20
+            ),
+            cartesia.VoiceConfig(
+                voice="voice-id", model="sonic-3", max_buffer_delay_ms=20
+            ),
+            id="cartesia",
+        ),
+        pytest.param(
             bench.Options("deepgram", voice="aura-2-luna-en"),
             deepgram.VoiceConfig(voice="aura-2-luna-en"),
             id="deepgram",
@@ -186,7 +198,8 @@ def test_benchmark_parses_incremental_text_without_loading_credentials() -> None
 def test_benchmark_builds_the_selected_voice(
     monkeypatch: pytest.MonkeyPatch, options: bench.Options, expected: object
 ) -> None:
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "test")
+    for provider in ("CARTESIA", "DEEPGRAM"):
+        monkeypatch.setenv(f"{provider}_API_KEY", "test")
     voice: Any = bench.create_voice(options)
     assert voice.options == expected
 

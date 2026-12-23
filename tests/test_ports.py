@@ -3,7 +3,7 @@ from types import ModuleType
 
 import pytest
 
-from vocalbin import deepgram, openai, ports
+from vocalbin import cartesia, deepgram, openai, ports
 
 
 @pytest.mark.parametrize(
@@ -29,13 +29,13 @@ def test_incremental_text_to_speech_extends_text_to_speech() -> None:
     assert issubclass(ports.IncrementalTextToSpeech, ports.TextToSpeech)
 
 
-@pytest.mark.parametrize("provider", [deepgram])
+@pytest.mark.parametrize("provider", [cartesia, deepgram])
 def test_speaking_providers_implement_the_voice(provider: ModuleType) -> None:
     assert issubclass(provider.Voice, ports.Voice)
     assert not inspect.isabstract(provider.Voice)
 
 
-@pytest.mark.parametrize("provider", [deepgram, openai])
+@pytest.mark.parametrize("provider", [cartesia, deepgram, openai])
 def test_listening_providers_implement_the_transcriber(
     provider: ModuleType,
 ) -> None:

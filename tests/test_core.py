@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -15,6 +17,7 @@ from vocalbin import (
     events,
 )
 from vocalbin.handles import OptionsHandle
+from vocalbin.options import change
 
 
 @pytest.mark.parametrize(
@@ -122,6 +125,34 @@ def test_options_handle_validates_up_front() -> None:
         _Handle("client", unknown=True)
     with pytest.raises(ValidationError, match="speed"):
         _Handle("client")._resolve({"speed": "fast"})
+
+
+class Config(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    voice: str = "default-voice"
+    speed: float | None = None
+
+
+def test_changing_options_keeps_the_ones_chosen_before() -> None:
+    chosen = Config(voice="cedar", speed=1.2)
+
+    assert change(chosen, {}) == chosen
+    assert change(chosen, {"speed": None}) == Config(voice="cedar")
+    assert change(chosen, {"voice": "ash"}) == Config(voice="ash", speed=1.2)
+    assert chosen == Config(voice="cedar", speed=1.2)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"unknown": True}, "unknown", id="unknown-option"),
+        pytest.param({"speed": "fast"}, "speed", id="invalid-value"),
+    ],
+)
+def test_changed_options_are_validated(changes: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        change(Config(), changes)
 
 
 def test_root_api_does_not_flatten_provider_namespaces() -> None:

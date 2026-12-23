@@ -29,7 +29,9 @@ class Options:
     text_chunks: tuple[str, ...] = ()
     first_text_delay_ms: int = 0
     chunk_delay_ms: int = 0
+    model: str | None = None
     voice: str | None = None
+    buffer_delay_ms: int = 0
     timeout_seconds: float = 30
     pause_ms: int | None = None
 
@@ -44,6 +46,14 @@ class Sample:
 
 
 def create_voice(options: Options) -> Voice:
+    if options.provider == "cartesia":
+        from vocalbin import cartesia
+
+        return cartesia.Voice(
+            options.voice or "",
+            model=options.model or "sonic-3.5",
+            max_buffer_delay_ms=options.buffer_delay_ms,
+        )
     from vocalbin import deepgram
 
     return deepgram.Voice(options.voice or "aura-2-thalia-en")
@@ -223,7 +233,14 @@ def parse_options(argv: list[str] | None = None) -> Options:
             "Selected remote providers make billable API requests."
         )
     )
-    parser.add_argument("--provider", required=True, choices=("deepgram",))
+    parser.add_argument(
+        "--provider",
+        required=True,
+        choices=(
+            "cartesia",
+            "deepgram",
+        ),
+    )
     parser.add_argument("--mode", choices=("cold", "warm", "both"), default="both")
     parser.add_argument("--runs", type=positive_int, default=10)
     parser.add_argument("--warmup", type=positive_int, default=1)
@@ -233,15 +250,23 @@ def parse_options(argv: list[str] | None = None) -> Options:
     parser.add_argument("--first-text-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument("--chunk-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument("--pause-ms", type=nonnegative_int, default=None)
+    parser.add_argument("--model")
     parser.add_argument("--voice")
+    parser.add_argument("--buffer-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument("--timeout-seconds", type=positive_float, default=30)
     args = parser.parse_args(argv)
     chunks = tuple(args.text_chunks or ())
     text = args.text if args.text is not None else _DEFAULT_TEXT
     if not text.strip() or any(not chunk.strip() for chunk in chunks):
         parser.error("text and text chunks must not be blank")
+    if args.provider == "cartesia" and not args.voice:
+        parser.error("--voice is required for Cartesia")
     if (args.first_text_delay_ms or args.chunk_delay_ms) and not chunks:
         parser.error("text delays require --text-chunks")
+    if args.provider == "deepgram" and args.model:
+        parser.error("use --voice for Deepgram; a voice includes its model")
+    if args.buffer_delay_ms > 5000:
+        parser.error("--buffer-delay-ms must be between 0 and 5000")
     values = vars(args)
     values["text"] = "".join(chunks) if chunks else text
     values["text_chunks"] = chunks
