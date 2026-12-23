@@ -16,16 +16,16 @@ def _sdk_errors() -> tuple[type[Exception], ...]:
 
 
 @contextmanager
-def translate_errors(error_type: type[ProviderError]) -> Iterator[None]:
+def translate_errors() -> Iterator[None]:
     try:
         yield
     except _sdk_errors() as exc:
-        raise _translate(exc, error_type) from exc
+        raise _translate(exc) from exc
 
 
-def _translate(exc: Any, error_type: type[ProviderError]) -> ProviderError:
+def _translate(exc: Any) -> ProviderError:
     if not hasattr(exc, "body"):
-        return error_type(str(exc) or type(exc).__name__, provider="deepgram")
+        return ProviderError(str(exc) or type(exc).__name__, provider="deepgram")
 
     headers: dict[str, str] = exc.headers or {}
     exc.headers = _without_api_key(headers)
@@ -39,7 +39,7 @@ def _translate(exc: Any, error_type: type[ProviderError]) -> ProviderError:
     request_ids = [
         value for name, value in headers.items() if name.lower() == "dg-request-id"
     ]
-    return error_type(
+    return ProviderError(
         message,
         provider="deepgram",
         error_code=details.get("err_code"),

@@ -1,36 +1,25 @@
-"""Run with: uv run python -m examples.getting_started.03_options"""
+"""Run with: uv run --extra deepgram python -m examples.getting_started.03_options"""
 
 import asyncio
 
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from vocalbin.openai import Client, TextToSpeechModel
+from vocalbin import deepgram
 
 load_dotenv()
 
 
 async def main() -> None:
-    async with Client() as client:
-        tts = client.tts(voice="marin", speed=1.1)
-        calm = tts.with_options(instructions="Speak calmly.")
-
-        handle = await tts.generate("Hello!")
-        override = await tts.generate("Hello!", speed=0.9)
-        derived = await calm.generate("Hello!")
-        for name, audio in (
-            ("handle", handle),
-            ("override", override),
-            ("derived", derived),
-        ):
-            print(f"{name}: {len(audio.data)} bytes")
-
-        # The handle and everything derived from it stay unchanged.
-        print(f"tts:  speed={tts.options.speed} {tts.options.instructions=}")
-        print(f"calm: speed={calm.options.speed} {calm.options.instructions=}")
+    async with deepgram.Voice("flux-haley-en", speed=1.1) as voice:
+        # A derived voice shares the connection and leaves the original unchanged.
+        slow = voice.with_options(speed=0.8)
+        for name, speaker in (("voice", voice), ("slow", slow)):
+            audio = await speaker.speak("Hello from vocalbin!")
+            print(f"{name}: {len(audio.data)} bytes, {speaker.options.speed=}")
 
         try:
-            calm.with_options(model=TextToSpeechModel.TTS_1)
+            slow.with_options("aura-2-thalia-en")
         except ValidationError as error:
             print(f"rejected before any request: {error.errors()[0]['msg']}")
 

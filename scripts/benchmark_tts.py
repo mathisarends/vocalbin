@@ -7,15 +7,14 @@ import math
 import platform
 from asyncio import sleep
 from collections.abc import AsyncIterator, Callable
-from contextlib import aclosing, suppress
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from statistics import median
 from time import perf_counter
 from typing import Any
 
-from vocalbin import AsyncClosable, Connectable
-from vocalbin.deepgram import FlushMode
+from vocalbin import Voice
 
 _DEFAULT_TEXT = "Hello! This is a first-audio latency benchmark."
 
@@ -30,11 +29,7 @@ class Options:
     text_chunks: tuple[str, ...] = ()
     first_text_delay_ms: int = 0
     chunk_delay_ms: int = 0
-    model: str | None = None
     voice: str | None = None
-    model_path: str | None = None
-    buffer_delay_ms: int = 0
-    flush_on: FlushMode = FlushMode.FIRST_CHUNK
     timeout_seconds: float = 30
     pause_ms: int | None = None
 
@@ -48,55 +43,13 @@ class Sample:
     audio_bytes: int
 
 
-@dataclass(frozen=True)
-class Service:
-    client: AsyncClosable
-    tts: Any
+def create_voice(options: Options) -> Voice:
+    from vocalbin import deepgram
+
+    return deepgram.Voice(options.voice or "aura-2-thalia-en")
 
 
-def create_service(options: Options) -> Service:
-    kwargs: dict[str, Any] = {}
-    if options.model is not None:
-        kwargs["model"] = options.model
-    if options.provider == "openai":
-        from vocalbin import openai
-
-        if options.voice is not None:
-            kwargs["voice"] = options.voice
-        client = openai.Client()
-        return Service(
-            client,
-            client.tts(response_format=openai.TextToSpeechFormat.PCM, **kwargs),
-        )
-    if options.provider == "cartesia":
-        from vocalbin import cartesia
-
-        if options.voice is not None:
-            kwargs["voice_id"] = options.voice
-        cartesia_client = cartesia.Client()
-        return Service(
-            cartesia_client,
-            cartesia_client.tts(
-                output_format=cartesia.RawOutputFormat(),
-                max_buffer_delay_ms=options.buffer_delay_ms,
-                **kwargs,
-            ),
-        )
-    if options.provider == "deepgram":
-        from vocalbin import deepgram
-
-        deepgram_client = deepgram.Client()
-        return Service(
-            deepgram_client,
-            deepgram_client.tts(flush_on=options.flush_on, **kwargs),
-        )
-    from vocalbin import piper
-
-    piper_client = piper.Client(model_path=options.model_path)
-    return Service(piper_client, piper_client.tts())
-
-
-async def measure(tts: Any, options: Options) -> Sample:
+async def measure(voice: Voice, options: Options) -> Sample:
     first_text_ms = 0.0
     first_audio_ms: float | None = None
     audio_bytes = 0
@@ -122,10 +75,10 @@ async def measure(tts: Any, options: Options) -> Sample:
 
     producer = asyncio.create_task(produce_text()) if options.text_chunks else None
     try:
-        stream = tts.stream(text() if options.text_chunks else options.text)
+        speech = voice.speak(text() if options.text_chunks else options.text)
         async with asyncio.timeout(options.timeout_seconds):
-            async with aclosing(stream):
-                async for chunk in stream:
+            async with speech:
+                async for chunk in speech:
                     if not chunk:
                         continue
                     if first_audio_ms is None:
@@ -139,7 +92,7 @@ async def measure(tts: Any, options: Options) -> Sample:
     total_ms = (perf_counter() - started) * 1000
     if first_audio_ms is None:
         raise ValueError(
-            "The stream ended without audio; no latency sample was recorded."
+            "The speech ended without audio; no latency sample was recorded."
         )
     return Sample(
         first_audio_ms,
@@ -165,77 +118,68 @@ def request_pause_ms(options: Options) -> int:
         return options.pause_ms
     if options.provider != "deepgram":
         return 0
-    chunks = len(options.text_chunks) or 1
-    flushes = (
-        chunks
-        if options.flush_on == FlushMode.CHUNK
-        else min(chunks, 2)
-        if options.flush_on == FlushMode.FIRST_CHUNK
-        else 1
-    )
-    return 3100 * flushes
+    return 3100
 
 
 async def benchmark(
-    options: Options, factory: Callable[[], Service] | None = None
+    options: Options, factory: Callable[[], Voice] | None = None
 ) -> dict[str, Any]:
-    build = factory if factory is not None else lambda: create_service(options)
+    build = factory if factory is not None else lambda: create_voice(options)
     phases: dict[str, Any] = {}
     pause_ms = request_pause_ms(options)
     measured_once = False
 
-    async def take_sample(service: Service) -> Sample:
+    async def take_sample(voice: Voice) -> Sample:
         nonlocal measured_once
         if measured_once and pause_ms:
             await sleep(pause_ms / 1000)
         measured_once = True
-        return await measure(service.tts, options)
+        return await measure(voice, options)
 
     resolved_config: dict[str, Any] | None = None
     for mode in ("cold", "warm") if options.mode == "both" else (options.mode,):
         samples: list[Sample] = []
         setup_ms: list[float] = []
-        connect_ms: float | None = None
-        service: Service | None = None
+        warm_up_ms: float | None = None
+        voice: Voice | None = None
         try:
             if mode == "warm":
                 started = perf_counter()
-                service = build()
+                voice = build()
                 setup_ms.append((perf_counter() - started) * 1000)
-                if isinstance(service.tts, Connectable):
-                    started = perf_counter()
-                    async with asyncio.timeout(options.timeout_seconds):
-                        await service.tts.connect()
-                    connect_ms = (perf_counter() - started) * 1000
+                started = perf_counter()
+                async with asyncio.timeout(options.timeout_seconds):
+                    await voice.warm_up()
+                warm_up_ms = (perf_counter() - started) * 1000
                 for _ in range(options.warmup):
-                    await take_sample(service)
+                    await take_sample(voice)
             for _ in range(options.runs):
                 if mode == "cold":
                     started = perf_counter()
-                    service = build()
+                    voice = build()
                     setup_ms.append((perf_counter() - started) * 1000)
-                assert service is not None
+                assert voice is not None
                 try:
-                    samples.append(await take_sample(service))
-                    config = getattr(service.tts, "options", None)
+                    samples.append(await take_sample(voice))
+                    config = getattr(voice, "options", None)
                     if config is not None:
                         resolved_config = config.model_dump(mode="json")
                 finally:
                     if mode == "cold":
-                        closing = service
-                        service = None
+                        closing = voice
+                        voice = None
                         try:
-                            await closing.client.aclose()
+                            await closing.aclose()
                         finally:
                             del closing
         finally:
-            if service is not None:
-                await service.client.aclose()
+            if voice is not None:
+                await voice.aclose()
         phases[mode] = {
             "summary": summarize(samples),
             "samples": [asdict(sample) for sample in samples],
             "setup_ms": setup_ms,
-            "connect_ms": connect_ms,
+            "warm_up_ms": warm_up_ms,
             "warmup_requests": options.warmup if mode == "warm" else 0,
         }
     return {
@@ -279,9 +223,7 @@ def parse_options(argv: list[str] | None = None) -> Options:
             "Selected remote providers make billable API requests."
         )
     )
-    parser.add_argument(
-        "--provider", required=True, choices=("openai", "cartesia", "deepgram", "piper")
-    )
+    parser.add_argument("--provider", required=True, choices=("deepgram",))
     parser.add_argument("--mode", choices=("cold", "warm", "both"), default="both")
     parser.add_argument("--runs", type=positive_int, default=10)
     parser.add_argument("--warmup", type=positive_int, default=1)
@@ -291,34 +233,15 @@ def parse_options(argv: list[str] | None = None) -> Options:
     parser.add_argument("--first-text-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument("--chunk-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument("--pause-ms", type=nonnegative_int, default=None)
-    parser.add_argument("--model")
     parser.add_argument("--voice")
-    parser.add_argument("--model-path")
-    parser.add_argument("--buffer-delay-ms", type=nonnegative_int, default=0)
-    parser.add_argument(
-        "--flush-on",
-        type=FlushMode,
-        choices=tuple(FlushMode),
-        default=FlushMode.FIRST_CHUNK,
-    )
     parser.add_argument("--timeout-seconds", type=positive_float, default=30)
     args = parser.parse_args(argv)
     chunks = tuple(args.text_chunks or ())
     text = args.text if args.text is not None else _DEFAULT_TEXT
     if not text.strip() or any(not chunk.strip() for chunk in chunks):
         parser.error("text and text chunks must not be blank")
-    if args.provider == "cartesia" and not args.voice:
-        parser.error("--voice is required for Cartesia")
-    if chunks and args.provider not in ("cartesia", "deepgram"):
-        parser.error("--text-chunks requires Cartesia or Deepgram")
     if (args.first_text_delay_ms or args.chunk_delay_ms) and not chunks:
         parser.error("text delays require --text-chunks")
-    if args.provider == "piper" and args.model:
-        parser.error("use --model-path for Piper")
-    if args.provider != "piper" and args.model_path:
-        parser.error("--model-path requires Piper")
-    if args.buffer_delay_ms > 5000:
-        parser.error("--buffer-delay-ms must be between 0 and 5000")
     values = vars(args)
     values["text"] = "".join(chunks) if chunks else text
     values["text_chunks"] = chunks

@@ -13,7 +13,7 @@ from openai import AsyncOpenAI
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosedError
 
-from vocalbin import ProviderError, Stream, cartesia, deepgram, openai
+from vocalbin import LiveAudio, ProviderError, Stream, cartesia, deepgram, openai
 
 cartesia_sdk = pytest.importorskip("cartesia")
 deepgram_sdk = pytest.importorskip("deepgram")
@@ -39,20 +39,24 @@ def cartesia_speak(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
     return cartesia_client(url).tts(voice_id="voice").stream("Moin")
 
 
-def deepgram_client(url: str) -> deepgram.Client:
+async def spoken_text() -> AsyncIterator[str]:
+    yield "Moin"
+
+
+def deepgram_connection(url: str) -> Any:
     environment = deepgram_sdk.DeepgramClientEnvironment(
         base=url, production=url, agent=url, agent_rest=url
     )
-    sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", environment=environment)
-    return deepgram.Client(sdk_client=sdk)
+    return deepgram_sdk.AsyncDeepgramClient(api_key="test", environment=environment)
 
 
 def deepgram_listen(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
-    return deepgram_client(url).streaming_stt().listen(audio)
+    transcriber = deepgram.Transcriber(sdk=deepgram_connection(url))
+    return transcriber.listen(LiveAudio(audio, sample_rate=16_000))
 
 
 def deepgram_speak(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
-    return deepgram_client(url).tts().stream("Moin")
+    return deepgram.Voice(sdk=deepgram_connection(url)).speak(spoken_text())
 
 
 LISTENERS = [

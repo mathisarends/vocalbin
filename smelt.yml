@@ -87,12 +87,16 @@ architecture:
     - match: vocalbin
       required: [ports]
       min_importers_to_export: 2
-    - match: [vocalbin.openai, vocalbin.cartesia, vocalbin.deepgram, vocalbin.elevenlabs]
+    - match: [vocalbin.openai, vocalbin.cartesia, vocalbin.elevenlabs]
       required: [client, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
     - match: vocalbin.openai.realtime
       required: [ports, models]
+      min_importers_to_export: 2
+      min_imports_to_bundle: 2
+    - match: vocalbin.deepgram
+      required: [voice, transcriber, connection, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
     - match: vocalbin.piper
@@ -144,21 +148,22 @@ ignore:
   - rule: pydantic/prefer-model
     modules:
       - vocalbin.cartesia.tts.models
-      - vocalbin.deepgram.stt.streaming
+      - vocalbin.deepgram.live
+      - vocalbin.deepgram.recording
       - vocalbin.piper.tts.models
     reason: >-
       These TypedDicts are unpacked with ** into SDK calls, which a Pydantic model
       does not support.
   - rule: typing/untyped-dict-return
-    modules: [vocalbin.deepgram.tts.models]
+    modules: [vocalbin.deepgram.recording, vocalbin.deepgram.speech]
     reason: >-
-      The mappings are keyword arguments for speak.v1 and speak.v2, which accept
-      different keywords, so one record type fits neither call.
-  - rule: complexity/duplicate-function
-    modules: [vocalbin.deepgram.stt.models, vocalbin.openai.realtime.models]
+      The mappings are keyword arguments for SDK calls. speak.v1 and speak.v2 accept
+      different keywords, and transcribe_file takes every option of the config.
+  - rule: typing/untyped-dict-return
+    modules: [vocalbin.options]
     reason: >-
-      The realtime package must not import the core, so it cannot share a language
-      validator with Deepgram.
+      Each provider's TranscriberOptions names the fields. The shared helper only
+      checks them and hands them back.
   - rule: pydantic/forbidden-settings-default
     modules: [vocalbin.piper.config]
     reason: Without PIPER_CONFIG_PATH Piper reads the JSON file beside the model.

@@ -1,6 +1,6 @@
 import asyncio
 import wave
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,7 @@ from vocalbin import (
     events,
 )
 from vocalbin.streams import RecordingTranscription
+from vocalbin.tasks import forward_audio
 
 PCM = AudioFormat(Encoding.PCM_S16LE, 24_000)
 
@@ -149,3 +150,19 @@ async def test_a_cancelled_recording_has_no_transcript() -> None:
     transcription.cancel()
     with pytest.raises(RuntimeError, match="cancelled before it finished"):
         await transcription
+
+
+async def test_live_audio_forwards_any_async_iterable() -> None:
+    class Call:
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"one"
+            yield b""
+            yield b"two"
+
+    sent: list[bytes] = []
+
+    async def send(chunk: bytes) -> None:
+        sent.append(chunk)
+
+    await forward_audio(LiveAudio(Call(), sample_rate=8_000), send)
+    assert sent == [b"one", b"two"]

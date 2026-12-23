@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
+    aclosing,
     asynccontextmanager,
     suppress,
 )
@@ -17,10 +18,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel
 
-from vocalbin.deepgram.tts.models import FlushMode, TextToSpeechConfig
-from vocalbin.errors import TextToSpeechError, translate_network_errors
-from vocalbin.streams import Flush
+from vocalbin.deepgram.errors import translate_errors
+from vocalbin.deepgram.speech import VoiceConfig
+from vocalbin.errors import ProviderError, translate_network_errors
 from vocalbin.tasks import stop_task
+from vocalbin.text import text_chunks
 
 if TYPE_CHECKING:
     from deepgram import AsyncDeepgramClient
@@ -33,7 +35,6 @@ _FLUSHES_PER_WINDOW = 20
 _FLUSH_WINDOW_SECONDS = 60
 _INTERRUPT_TIMEOUT_SECONDS = 1
 
-
 type _Connection = AsyncV1SocketClient | AsyncV2SocketClient
 type _Key = tuple[tuple[str, str | int | float], ...]
 
@@ -42,12 +43,12 @@ class SocketLease:
     def __init__(
         self,
         connection: _Connection,
-        wait_for_flush_slot: _WaitForFlushSlot,
+        await_flush_turn: _AwaitFlushTurn,
         *,
         is_flux: bool,
     ) -> None:
         self._connection = connection
-        self._wait_for_flush_slot = wait_for_flush_slot
+        self._await_flush_turn = await_flush_turn
         self._is_flux = is_flux
         self._complete = False
         self._pending_flushes = 0
@@ -57,10 +58,8 @@ class SocketLease:
     def is_complete(self) -> bool:
         return self._complete
 
-    async def synthesize(
-        self, text: AsyncIterable[str | Flush], flush_on: FlushMode
-    ) -> AsyncGenerator[bytes]:
-        sender = asyncio.create_task(self._send(text, flush_on))
+    async def synthesize(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+        sender = asyncio.create_task(self._send(text))
         responses = self._connection.__aiter__()
         receiver = asyncio.ensure_future(anext(responses))
         sender_pending = True
@@ -84,9 +83,10 @@ class SocketLease:
                 if receiver not in done:
                     continue
                 try:
-                    message = receiver.result()
+                    with translate_errors():
+                        message = receiver.result()
                 except StopAsyncIteration:
-                    raise TextToSpeechError(
+                    raise ProviderError(
                         "Deepgram closed the socket before synthesis was confirmed.",
                         provider="deepgram",
                     ) from None
@@ -103,51 +103,30 @@ class SocketLease:
             if self._is_flux and self._sent_text and not self._complete:
                 await self._interrupt()
 
-    async def _send(
-        self, text: AsyncIterable[str | Flush], flush_on: FlushMode
-    ) -> None:
-        unflushed_text = False
-        async for chunk in text:
-            if isinstance(chunk, Flush):
-                if unflushed_text:
-                    await self._flush()
-                    unflushed_text = False
-                continue
-            if not chunk:
-                continue
-            first_chunk = not self._sent_text
-            self._sent_text = True
-            await self._send_chunk(chunk)
-            unflushed_text = True
-            if flush_on == FlushMode.CHUNK or (
-                flush_on == FlushMode.FIRST_CHUNK and first_chunk
-            ):
-                await self._flush()
-                unflushed_text = False
-        if not self._sent_text:
-            raise ValueError(
-                "The text stream must contain at least one non-empty chunk."
-            )
-        if unflushed_text:
-            await self._flush()
+    async def _send(self, text: str | AsyncIterable[str]) -> None:
+        async with aclosing(text_chunks(text)) as chunks:
+            async for chunk in chunks:
+                self._sent_text = True
+                await self._send_chunk(chunk)
+        if not self._is_flux:
+            await self._await_flush_turn()
+        self._pending_flushes += 1
+        with translate_errors():
+            await self._connection.send_flush()
 
     async def _send_chunk(self, text: str) -> None:
         if self._is_flux:
             from deepgram.speak.v2 import SpeakV2Speak
 
             flux = cast("AsyncV2SocketClient", self._connection)
-            await flux.send_speak(SpeakV2Speak(text=text))
+            with translate_errors():
+                await flux.send_speak(SpeakV2Speak(text=text))
         else:
             from deepgram.speak.v1.types import SpeakV1Text
 
             aura = cast("AsyncV1SocketClient", self._connection)
-            await aura.send_text(SpeakV1Text(text=text))
-
-    async def _flush(self) -> None:
-        if not self._is_flux:
-            await self._wait_for_flush_slot()
-        self._pending_flushes += 1
-        await self._connection.send_flush()
+            with translate_errors():
+                await aura.send_text(SpeakV1Text(text=text))
 
     def _acknowledge(self, message: BaseModel | dict[str, Any]) -> None:
         payload = message if isinstance(message, dict) else message.model_dump()
@@ -158,7 +137,7 @@ class SocketLease:
                     "Deepgram Flux TTS %s: %s", payload["code"], payload["description"]
                 )
             case "Error" | "Warning":
-                raise TextToSpeechError(
+                raise ProviderError(
                     payload["description"],
                     provider="deepgram",
                     error_code=payload["code"],
@@ -182,20 +161,23 @@ class SocketPool:
         self._sdk = sdk
         self._warm: dict[_Key, _Socket] = {}
         self._temporary: set[_Socket] = set()
-        self._wait_for_flush_slot = _WaitForFlushSlot()
+        self._await_flush_turn = _AwaitFlushTurn()
         self._closed = False
 
-    async def connect(self, config: TextToSpeechConfig) -> None:
+    async def warm_up(self, config: VoiceConfig) -> None:
         self._check_open()
         socket = self._warm.setdefault(
-            _key(config.socket_params()), _Socket(partial(self._manager, config))
+            _key(config), _Socket(partial(self._manager, config))
         )
         async with socket.turn_lock:
             await self._open(socket)
 
+    def is_warm(self, config: VoiceConfig) -> bool:
+        return _key(config) in self._warm
+
     @asynccontextmanager
-    async def acquire(self, config: TextToSpeechConfig) -> AsyncGenerator[SocketLease]:
-        warm = self._warm.get(_key(config.socket_params()))
+    async def acquire(self, config: VoiceConfig) -> AsyncGenerator[SocketLease]:
+        warm = self._warm.get(_key(config))
         if warm is None:
             socket = _Socket(partial(self._manager, config))
             self._temporary.add(socket)
@@ -228,25 +210,19 @@ class SocketPool:
     async def _open(self, socket: _Socket) -> _Connection:
         async with socket.lifecycle_lock:
             self._check_open()
-            with translate_network_errors(TextToSpeechError, provider="deepgram"):
+            with translate_errors(), translate_network_errors(provider="deepgram"):
                 return await socket.open()
 
     def _check_open(self) -> None:
         if self._closed:
-            raise RuntimeError("The Deepgram client has been closed.")
+            raise RuntimeError("This Deepgram voice has been closed.")
 
-    def _manager(
-        self, config: TextToSpeechConfig
-    ) -> AbstractAsyncContextManager[_Connection]:
+    def _manager(self, config: VoiceConfig) -> AbstractAsyncContextManager[_Connection]:
         speak = self._sdk.speak.v2 if config.is_flux else self._sdk.speak.v1
         return speak.connect(**config.socket_params())
 
-    def _lease(
-        self, connection: _Connection, config: TextToSpeechConfig
-    ) -> SocketLease:
-        return SocketLease(
-            connection, self._wait_for_flush_slot, is_flux=config.is_flux
-        )
+    def _lease(self, connection: _Connection, config: VoiceConfig) -> SocketLease:
+        return SocketLease(connection, self._await_flush_turn, is_flux=config.is_flux)
 
 
 class _Socket:
@@ -280,19 +256,22 @@ class _Socket:
             await manager.__aexit__(None, None, None)
 
 
-class _WaitForFlushSlot:
+class _AwaitFlushTurn:
     def __init__(self) -> None:
-        self._sent: deque[float] = deque()
+        self._spent: deque[float] = deque()
 
     async def __call__(self) -> None:
-        while True:
-            now = monotonic()
-            while self._sent and now - self._sent[0] >= _FLUSH_WINDOW_SECONDS:
-                self._sent.popleft()
-            if len(self._sent) < _FLUSHES_PER_WINDOW:
-                self._sent.append(now)
-                return
-            await sleep(_FLUSH_WINDOW_SECONDS - (now - self._sent[0]))
+        while not self._take():
+            await sleep(_FLUSH_WINDOW_SECONDS - (monotonic() - self._spent[0]))
+
+    def _take(self) -> bool:
+        now = monotonic()
+        while self._spent and now - self._spent[0] >= _FLUSH_WINDOW_SECONDS:
+            self._spent.popleft()
+        if len(self._spent) >= _FLUSHES_PER_WINDOW:
+            return False
+        self._spent.append(now)
+        return True
 
 
 def _is_closed_by_peer(connection: _Connection | None) -> bool:
@@ -300,5 +279,5 @@ def _is_closed_by_peer(connection: _Connection | None) -> bool:
     return websocket is not None and websocket.state.name != "OPEN"
 
 
-def _key(params: dict[str, Any]) -> _Key:
-    return tuple(sorted(params.items()))
+def _key(config: VoiceConfig) -> _Key:
+    return tuple(sorted(config.socket_params().items()))

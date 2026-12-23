@@ -1,8 +1,8 @@
 """Round trip: synthesize text, transcribe it back, and compare.
 
-This doubles as a smoke test for a live OPENAI_API_KEY:
+This doubles as a smoke test for a live DEEPGRAM_API_KEY:
 
-    uv run python -m examples.getting_started.02_round_trip
+    uv run --extra deepgram python -m examples.getting_started.02_round_trip
 
 It fails loudly if the transcript does not contain the key phrase, so it is a
 cheap end-to-end check that both endpoints are reachable and wired correctly.
@@ -12,20 +12,21 @@ import asyncio
 
 from dotenv import load_dotenv
 
-from vocalbin.openai import Client, TextToSpeechFormat
+from vocalbin import deepgram
 
 load_dotenv()
 
-PHRASE = "vocalbin"
-TEXT = f"Dies ist ein Round-Trip-Test von {PHRASE}."
+PHRASE = "synthetische Sprache"
+TEXT = f"Das ist {PHRASE}."
 
 
 async def main() -> None:
-    async with Client() as client:
-        spoken = await client.tts(response_format=TextToSpeechFormat.WAV).generate(TEXT)
-        heard = await client.stt(language="de").transcribe(
-            spoken.data, filename="round_trip.wav"
-        )
+    async with (
+        deepgram.Voice("aura-2-viktoria-de") as voice,
+        deepgram.Transcriber(language="de") as transcriber,
+    ):
+        spoken = await voice.speak(TEXT)
+        heard = await transcriber.listen(spoken)
 
     print(f"spoken:      {TEXT!r}")
     print(f"transcribed: {heard.text!r}")

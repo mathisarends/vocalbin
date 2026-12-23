@@ -10,13 +10,12 @@ import pytest
 from vocalbin import (
     Audio,
     AudioFormat,
-    Container,
     Encoding,
-    SpeechToTextError,
-    TextToSpeechError,
+    LiveAudio,
+    ProviderError,
     deepgram,
 )
-from vocalbin.deepgram import Client
+from vocalbin.deepgram import Transcriber, Voice
 
 deepgram_sdk = pytest.importorskip("deepgram")
 websockets_server = pytest.importorskip("websockets.asyncio.server")
@@ -25,20 +24,26 @@ type Handler = Callable[[Any], Awaitable[None]]
 
 
 @asynccontextmanager
-async def deepgram_server(handler: Handler) -> AsyncIterator[Client]:
+async def deepgram_server(handler: Handler) -> AsyncIterator[Any]:
     async with websockets_server.serve(handler, "127.0.0.1", 0) as server:
         host, port = next(iter(server.sockets)).getsockname()
         url = f"ws://{host}:{port}"
         environment = deepgram_sdk.DeepgramClientEnvironment(
             base=url, production=url, agent=url, agent_rest=url
         )
-        sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", environment=environment)
-        async with Client(sdk_client=sdk) as client:
-            yield client
+        yield deepgram_sdk.AsyncDeepgramClient(api_key="test", environment=environment)
 
 
-async def audio() -> AsyncIterator[bytes]:
-    yield b"audio"
+def live_audio() -> LiveAudio:
+    async def microphone() -> AsyncIterator[bytes]:
+        yield b"audio"
+
+    return LiveAudio(microphone(), sample_rate=16000)
+
+
+async def phrases(*chunks: str) -> AsyncIterator[str]:
+    for chunk in chunks:
+        yield chunk
 
 
 async def test_deepgram_sdk_carries_a_flux_conversation() -> None:
@@ -76,11 +81,9 @@ async def test_deepgram_sdk_carries_a_flux_conversation() -> None:
         ):
             await socket.send(json.dumps(message))
 
-    async with deepgram_server(handler) as client:
-        stt = client.streaming_stt(
-            model="flux-general-multi", language_hints=["de", "en"]
-        )
-        async with stt.listen(audio()) as turns:
+    async with deepgram_server(handler) as sdk:
+        transcriber = Transcriber(sdk=sdk, language=["de", "en"])
+        async with transcriber.listen(live_audio()) as turns:
             connected, warning, turn = [event async for event in turns]
 
     assert received == [
@@ -117,10 +120,9 @@ async def test_deepgram_sdk_reports_flux_failures_after_unknown_messages() -> No
         }
         await socket.send(json.dumps(failure))
 
-    async with deepgram_server(handler) as client:
-        with pytest.raises(SpeechToTextError, match="Bad audio"):
-            async with client.streaming_stt().listen(audio()) as turns:
-                await anext(turns)
+    async with deepgram_server(handler) as sdk:
+        with pytest.raises(ProviderError, match="Bad audio"):
+            await Transcriber(sdk=sdk).listen(live_audio())
 
 
 async def test_deepgram_sdk_carries_aura_speech() -> None:
@@ -138,8 +140,8 @@ async def test_deepgram_sdk_carries_aura_speech() -> None:
             await socket.send(json.dumps(message))
         await socket.wait_closed()
 
-    async with deepgram_server(handler) as client:
-        async with client.tts().stream("Moin") as speech:
+    async with deepgram_server(handler) as sdk:
+        async with Voice(sdk=sdk).speak(phrases("Moin")) as speech:
             chunks = [chunk async for chunk in speech]
 
     assert chunks == [b"audio"]
@@ -176,29 +178,22 @@ async def test_deepgram_sdk_drains_flux_turns_and_reuses_the_socket() -> None:
                 )
             )
 
-    async def text_chunks() -> AsyncIterator[str]:
-        yield "one"
-        yield "two"
-
-    async with asyncio.timeout(5), deepgram_server(handler) as client:
-        tts = client.tts(
-            model="flux-haley-en",
-            sample_rate=44100,
+    async with asyncio.timeout(5), deepgram_server(handler) as sdk:
+        voice = Voice(
+            "flux-haley-en",
+            sdk=sdk,
+            format=AudioFormat(Encoding.PCM_S16LE, 44100),
             speed=1.15,
             expressivity=0,
             normalize_volume=False,
         )
-        await tts.connect()
-        async with tts.stream(text_chunks(), flush_on="chunk") as speech:
-            chunks = [chunk async for chunk in speech]
-        async with tts.session() as session:
-            await session.send("three")
-            await session.finish()
-            next_turn = [chunk async for chunk in session]
+        async with voice:
+            await voice.warm_up()
+            first = await voice.speak(phrases("one. "))
+            second = await voice.speak("two")
 
-    assert chunks == [b"one", b"two"]
-    assert speech.format == AudioFormat(Encoding.PCM_S16LE, 44100)
-    assert next_turn == [b"three"]
+    assert first == Audio(b"one. ", AudioFormat(Encoding.PCM_S16LE, 44100))
+    assert second.data == b"two"
     (path,) = paths
     assert urlsplit(path).path == "/v2/speak"
     assert parse_qs(urlsplit(path).query) == {
@@ -223,12 +218,12 @@ async def test_deepgram_sdk_interrupts_flux_and_discards_the_warm_socket() -> No
         await socket.wait_closed()
         closed.set()
 
-    async with asyncio.timeout(5), deepgram_server(handler) as client:
-        tts = client.tts(model="flux-haley-en")
-        await tts.connect()
+    async with asyncio.timeout(5), deepgram_server(handler) as sdk:
+        voice = Voice("flux-haley-en", sdk=sdk)
+        await voice.warm_up()
         for _ in range(2):
             closed.clear()
-            async with tts.stream("Hello") as speech:
+            async with voice.speak("Hello") as speech:
                 assert await anext(speech) == b"partial"
                 speech.cancel()
                 assert [chunk async for chunk in speech] == []
@@ -254,15 +249,15 @@ async def test_deepgram_sdk_logs_flux_warnings_and_raises_on_errors(
             await socket.send(json.dumps(message))
         await socket.close()
 
-    async with asyncio.timeout(5), deepgram_server(handler) as client:
-        with pytest.raises(TextToSpeechError, match="Invalid control") as error:
-            await client.tts(model="flux-haley-en").stream("Hello").read()
+    async with asyncio.timeout(5), deepgram_server(handler) as sdk:
+        with pytest.raises(ProviderError, match="Invalid control") as error:
+            await Voice("flux-haley-en", sdk=sdk).speak(phrases("Hello"))
 
     assert error.value.error_code == "DATA-0002"
     assert "SYNTHESIS_RETRYING: Retrying" in caplog.text
 
 
-async def test_deepgram_sdk_uses_flux_batch_for_generate() -> None:
+async def test_deepgram_sdk_speaks_a_complete_flux_text_over_http() -> None:
     import httpx
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -273,20 +268,17 @@ async def test_deepgram_sdk_uses_flux_batch_for_generate() -> None:
             "encoding": "linear16",
             "sample_rate": "24000",
             "normalize_volume": "false",
+            "container": "none",
         }
         assert json.loads(request.content) == {"text": "Hello"}
-        return httpx.Response(200, content=b"wav")
+        return httpx.Response(200, content=b"pcm")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", httpx_client=http)
-        async with Client(sdk_client=sdk) as client:
-            audio = await client.tts(
-                model="flux-haley-en", normalize_volume=False
-            ).generate("Hello")
+        voice = Voice("flux-haley-en", sdk=sdk, normalize_volume=False)
+        audio = await voice.speak("Hello")
 
-    assert audio == Audio(
-        b"wav", AudioFormat(Encoding.PCM_S16LE, 24000, container=Container.WAV)
-    )
+    assert audio == Audio(b"pcm", AudioFormat(Encoding.PCM_S16LE, 24000))
 
 
 async def test_deepgram_reopens_a_warm_socket_after_the_peer_closes_it() -> None:
@@ -305,12 +297,12 @@ async def test_deepgram_reopens_a_warm_socket_after_the_peer_closes_it() -> None
         else:
             await socket.wait_closed()
 
-    async with asyncio.timeout(5), deepgram_server(handler) as client:
-        tts = client.tts()
-        await tts.connect()
-        first = await tts.stream("one").read()
-        await disconnected.wait()
-        second = await tts.stream("two").read()
+    async with asyncio.timeout(5), deepgram_server(handler) as sdk:
+        async with Voice(sdk=sdk) as voice:
+            await voice.warm_up()
+            first = await voice.speak("one")
+            await disconnected.wait()
+            second = await voice.speak("two")
 
     assert requests == ["one", "two"]
     assert first.data == second.data == b"audio"
@@ -323,15 +315,14 @@ async def test_deepgram_sdk_reports_aura_warnings() -> None:
         await socket.send(json.dumps(warning))
         await socket.wait_closed()
 
-    async with deepgram_server(handler) as client:
-        with pytest.raises(TextToSpeechError, match="Too long") as error:
-            async with client.tts().stream("Moin") as speech:
-                await anext(speech)
+    async with deepgram_server(handler) as sdk:
+        with pytest.raises(ProviderError, match="Too long") as error:
+            await Voice(sdk=sdk).speak(phrases("Moin"))
 
     assert error.value.error_code == "TEXT"
 
 
-async def test_deepgram_sdk_transport_timeouts_use_speech_errors() -> None:
+async def test_deepgram_sdk_transport_timeouts_are_provider_errors() -> None:
     import httpx
 
     def fail(request: httpx.Request) -> httpx.Response:
@@ -339,9 +330,9 @@ async def test_deepgram_sdk_transport_timeouts_use_speech_errors() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as http:
         sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", httpx_client=http)
-        async with Client(sdk_client=sdk) as client:
-            with pytest.raises(TextToSpeechError, match="Read timed out") as tts_error:
-                await client.tts().generate("Hello")
-            with pytest.raises(SpeechToTextError, match="Read timed out") as stt_error:
-                await client.stt().transcribe(b"audio")
-    assert tts_error.value.provider == stt_error.value.provider == "deepgram"
+        recording = Audio(b"audio", AudioFormat(Encoding.MP3))
+        with pytest.raises(ProviderError, match="Read timed out") as speaking:
+            await Voice(sdk=sdk).speak("Hello")
+        with pytest.raises(ProviderError, match="Read timed out") as listening:
+            await Transcriber(sdk=sdk).listen(recording)
+    assert speaking.value.provider == listening.value.provider == "deepgram"
