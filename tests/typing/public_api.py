@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterable, AsyncIterator
+from pathlib import Path
 from typing import assert_type
 
 import vocalbin
@@ -7,18 +8,54 @@ from vocalbin import (
     Audio,
     AudioFormat,
     Connectable,
+    LiveAudio,
+    Recording,
+    Speech,
     SpeechSession,
     SpeechStream,
     SpeechToText,
     Stream,
     TextToSpeech,
+    Transcriber,
     Transcript,
+    Transcription,
+    Voice,
     cartesia,
     deepgram,
     events,
     openai,
     piper,
 )
+
+
+async def silence() -> AsyncIterator[bytes]:
+    yield bytes(640)
+
+
+async def voice_calls(voice: Voice, text: AsyncIterable[str]) -> None:
+    await voice.warm_up()
+    assert_type(await voice.speak("Hello"), Audio)
+    async with voice, voice.speak(text) as speech:
+        assert_type(speech, Speech)
+        assert_type(speech.format, AudioFormat)
+        async for chunk in speech:
+            assert_type(chunk, bytes)
+
+
+async def recording_calls(transcriber: Transcriber[Recording]) -> None:
+    assert_type(await transcriber.listen(Path("call.mp3")), Transcript)
+    live = LiveAudio(silence(), sample_rate=16_000)
+    transcriber.listen(live)  # type: ignore[arg-type]  # -- must be rejected
+
+
+async def live_calls(transcriber: Transcriber[LiveAudio]) -> None:
+    live = LiveAudio(silence(), sample_rate=16_000)
+    async with transcriber.listen(live) as turns:
+        assert_type(turns, Transcription)
+        async for event in turns:
+            assert_type(event, events.Event)
+    recording = Path("call.mp3")
+    transcriber.listen(recording)  # type: ignore[arg-type]  # -- must be rejected
 
 
 async def speech_calls(

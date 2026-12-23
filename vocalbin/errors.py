@@ -33,7 +33,7 @@ class SpeechToTextError(ProviderError):
 
 @contextmanager
 def translate_network_errors(
-    error_type: type[ProviderError], *, provider: str
+    error_type: type[ProviderError] = ProviderError, *, provider: str
 ) -> Iterator[None]:
     try:
         yield

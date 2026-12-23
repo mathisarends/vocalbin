@@ -2,21 +2,20 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterable
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Generic, Self, TypeVar
 
 from vocalbin.audio import Audio
 from vocalbin.events import Event
-from vocalbin.streams import SpeechSession, SpeechStream, Stream
+from vocalbin.streams import (
+    Speech,
+    SpeechSession,
+    SpeechStream,
+    Stream,
+    Transcription,
+)
 from vocalbin.transcript import Transcript
 
-
-class Connectable(ABC):
-    @abstractmethod
-    async def connect(self) -> None:
-        """Prepare the provider ahead of the first request.
-
-        Generates no speech. Calling it again while connected changes nothing.
-        """
+SourceT_contra = TypeVar("SourceT_contra", contravariant=True)
 
 
 class AsyncClosable(ABC):
@@ -33,9 +32,41 @@ class AsyncClosable(ABC):
 
     @abstractmethod
     async def aclose(self) -> None:
-        """Release the resources this object created.
+        """Close what this object opened; objects passed in stay open."""
 
-        Objects the caller passed in stay open.
+
+class Voice(AsyncClosable):
+    @abstractmethod
+    def speak(self, text: str | AsyncIterable[str]) -> Speech:
+        """Speak a text, or text chunks as they arrive.
+
+        Await the speech for the complete audio, or iterate it for chunks.
+        """
+
+    @abstractmethod
+    async def warm_up(self) -> None:
+        """Optionally prepare the first speech ahead of time."""
+
+
+# smelt: ignore-next[typing/prefer-inline-type-parameters] -- mypy infers invariance.
+class Transcriber(
+    AsyncClosable,
+    Generic[SourceT_contra],  # noqa: UP046 -- mypy infers invariance from Self
+):
+    @abstractmethod
+    def listen(self, audio: SourceT_contra) -> Transcription:
+        """Transcribe a recording, or live audio turn by turn.
+
+        Await the transcription for one transcript, or iterate it for events.
+        """
+
+
+class Connectable(ABC):
+    @abstractmethod
+    async def connect(self) -> None:
+        """Prepare the provider ahead of the first request.
+
+        Generates no speech. Calling it again while connected changes nothing.
         """
 
 

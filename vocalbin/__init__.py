@@ -1,5 +1,12 @@
 from vocalbin import events
-from vocalbin.audio import Audio, AudioFormat, Container, Encoding
+from vocalbin.audio import (
+    Audio,
+    AudioFormat,
+    Container,
+    Encoding,
+    LiveAudio,
+    Recording,
+)
 from vocalbin.errors import (
     ProviderError,
     SpeechToTextError,
@@ -13,8 +20,16 @@ from vocalbin.ports import (
     SpeechToText,
     StreamingSpeechToText,
     TextToSpeech,
+    Transcriber,
+    Voice,
 )
-from vocalbin.streams import SpeechSession, SpeechStream, Stream
+from vocalbin.streams import (
+    Speech,
+    SpeechSession,
+    SpeechStream,
+    Stream,
+    Transcription,
+)
 from vocalbin.transcript import Transcript
 
 __all__ = [
@@ -25,7 +40,10 @@ __all__ = [
     "Container",
     "Encoding",
     "IncrementalTextToSpeech",
+    "LiveAudio",
     "ProviderError",
+    "Recording",
+    "Speech",
     "SpeechSession",
     "SpeechStream",
     "SpeechToText",
@@ -34,7 +52,10 @@ __all__ = [
     "StreamingSpeechToText",
     "TextToSpeech",
     "TextToSpeechError",
+    "Transcriber",
     "Transcript",
+    "Transcription",
     "VocalbinError",
+    "Voice",
     "events",
 ]

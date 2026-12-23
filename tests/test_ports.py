@@ -15,6 +15,8 @@ from vocalbin.openai import realtime
         ports.IncrementalTextToSpeech,
         ports.SpeechToText,
         ports.StreamingSpeechToText,
+        ports.Transcriber,
+        ports.Voice,
     ],
 )
 def test_speech_ports_are_abstract(port: type) -> None:
