@@ -5,63 +5,60 @@
 [![CI status](https://img.shields.io/github/actions/workflow/status/mathisarends/vocalbin/tests.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/mathisarends/vocalbin/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge)](https://github.com/mathisarends/vocalbin/blob/main/LICENSE)
 
-Typed, async speech for Python in which every provider has the same shape.
+Typed, async speech for Python: a `Voice` speaks, a `Transcriber` listens.
 
-OpenAI, Cartesia, Deepgram, ElevenLabs and Piper are each one client that hands out
-handles. Audio, transcripts, turn events, streams and errors are shared by all of
-them, while what makes a provider special stays a typed option on its handle.
+OpenAI, Cartesia, Deepgram, ElevenLabs and Piper all work the same way. Audio,
+transcripts, turn events and errors are shared by all of them, while what makes a
+provider special stays a typed option.
 
 Python **3.13+**, Pydantic v2. Provider SDKs beyond OpenAI are optional extras.
 
 ## Speak and transcribe
 
 ```bash
-uv add vocalbin
+uv add "vocalbin[deepgram]"
 ```
 
 ```python
 import asyncio
-from pathlib import Path
 
-from vocalbin.openai import Client
+from vocalbin import deepgram
 
 
 async def main() -> None:
-    async with Client() as client:  # OPENAI_API_KEY
-        tts = client.tts(voice="marin", instructions="Speak calmly.")
-        audio = await tts.generate("Hello from vocalbin!")
-        Path("hello.mp3").write_bytes(audio.data)
+    async with deepgram.Voice() as voice, deepgram.Transcriber() as transcriber:
+        audio = await voice.speak("Hello from vocalbin!")  # DEEPGRAM_API_KEY
+        audio.save("hello.wav")
 
-        stt = client.stt(language="en")
-        transcript = await stt.transcribe(Path("hello.mp3"))
+        transcript = await transcriber.listen(audio)  # or Path("hello.wav")
         print(transcript.text)
 
 
 asyncio.run(main())
 ```
 
-The client owns the connection: create it once and reuse it. A handle, from `tts()`
-or `stt()`, carries validated options and is immutable. The call does the work.
-`audio.format` describes the bytes, and `transcript.raw` keeps the provider's
-untouched payload.
+A voice and a transcriber hold their options and their connection: create them once
+and reuse them. `audio.format` describes the bytes, and `transcript.raw` keeps the
+provider's untouched payload.
 
-Override options for one call, or derive a second handle:
+`with_options()` derives a variant that shares the connection:
 
 ```python
-await tts.generate("Hello", speed=0.9)  # this call only
-excited = tts.with_options(instructions="Speak with excitement.")
+german = voice.with_options("aura-2-viktoria-de")
 ```
 
 Invalid options fail before a request is sent. Everything that fails at the
 provider is a `ProviderError` with `provider`, `status_code` and `request_id`; see
-[clients, handles and results](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/handles.md).
+[voices, transcribers and results](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/voices-and-transcribers.md).
 
-## Every provider has the same shape
+## One way to do each thing
 
-### Stream audio and stop it
+### Await the result, or iterate it as it arrives
 
 ```python
-async with tts.stream("A longer text to speak.") as speech:
+audio = await voice.speak("Hello!")  # the complete audio
+
+async with voice.speak("A longer text to speak.") as speech:
     player.open(speech.format)  # known before the first chunk
     async for chunk in speech:
         await player.write(chunk)
@@ -74,38 +71,27 @@ interrupts. See
 
 ### Speak while the text is being written
 
-Cartesia and Deepgram take text as it arrives, such as the phrases of an LLM.
-`session()` does the same under your control:
+`speak()` also takes an async iterable of text, such as the output of an LLM.
+Cartesia and Deepgram start speaking before the text is complete:
 
 ```python
-from vocalbin import deepgram
-
-async with deepgram.Client() as client:
-    tts = client.tts()
-
-    async with tts.stream(llm_phrases) as speech:  # an async iterable of text
-        async for chunk in speech:
-            await player.write(chunk)
-
-    async with tts.session() as speech:
-        await speech.send("Spoken right away. ")
-        await speech.flush()
-        await speech.send("Followed by this.")
-        await speech.finish()
-        async for chunk in speech:
-            await player.write(chunk)
+async with voice.speak(llm_answer) as speech:
+    async for chunk in speech:
+        await player.write(chunk)
 ```
 
-### Follow a conversation turn by turn
+### Listen to live audio
 
-`listen()` turns live audio into turn events that are the same for every provider:
+`listen()` takes a recording, or live audio from a microphone or a phone call. Await
+it for one turn, or iterate it to follow the conversation:
 
 ```python
-from vocalbin import events
+from vocalbin import LiveAudio, deepgram, events
 
-stt = client.streaming_stt(sample_rate=16_000)
+transcriber = deepgram.Transcriber()
+microphone = LiveAudio(microphone_chunks, sample_rate=16_000)
 
-async with stt.listen(microphone_chunks) as turns:  # an async iterable of bytes
+async with transcriber.listen(microphone) as turns:
     async for event in turns:
         match event:
             case events.TurnStart():
@@ -119,37 +105,38 @@ async with stt.listen(microphone_chunks) as turns:  # an async iterable of bytes
 [Live conversations](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/conversations.md)
 puts listening, replying and interrupting together in one loop.
 
-### Depend on a capability, not a provider
+### Depend on a voice, not on a provider
 
-Handles implement small abstract base classes. Only the place that creates the
-handle knows the provider:
+`vocalbin.Voice` and `vocalbin.Transcriber` are abstract base classes. Only the place
+that creates the object knows the provider:
 
 ```python
-from vocalbin import TextToSpeech
+from vocalbin import Voice
 
 
-async def announce(tts: TextToSpeech, text: str) -> bytes:
-    return (await tts.generate(text)).data
+async def announce(voice: Voice, text: str) -> bytes:
+    return (await voice.speak(text)).data
 
 
-await announce(openai_client.tts(voice="marin"), "Hello")
-await announce(deepgram_client.tts(), "Hello")
+await announce(deepgram.Voice("aura-2-thalia-en"), "Hello")
+await announce(piper.Voice("voices/en.onnx"), "Hello")
 ```
 
 ## Choose a provider
 
-| Provider | Install | Speak | From text chunks | Transcribe | Listen live |
+| Provider | Install | Speaks | Speaks while text arrives | Recordings | Live audio |
 | --- | --- | :---: | :---: | :---: | :---: |
-| [OpenAI](https://github.com/mathisarends/vocalbin/blob/main/docs/providers/openai.md) | `vocalbin` | ✓ | | ✓ | ✓ ¹ |
+| [OpenAI](https://github.com/mathisarends/vocalbin/blob/main/docs/providers/openai.md) | `vocalbin` | | | ✓ | ✓ ¹ |
 | [Cartesia](https://github.com/mathisarends/vocalbin/blob/main/docs/providers/cartesia.md) | `vocalbin[cartesia]` | ✓ | ✓ | | ✓ |
 | [Deepgram](https://github.com/mathisarends/vocalbin/blob/main/docs/providers/deepgram.md) | `vocalbin[deepgram]` | ✓ | ✓ | ✓ | ✓ |
 | [ElevenLabs](https://github.com/mathisarends/vocalbin/blob/main/docs/providers/elevenlabs.md) | `vocalbin` | ✓ | | ✓ | |
 | [Piper](https://github.com/mathisarends/vocalbin/blob/main/docs/providers/piper.md) (local) | `vocalbin[piper]` | ✓ | | | |
 
-¹ Live transcription and translation are separate
-[realtime sessions](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/realtime.md)
-with their own events. They need `vocalbin[realtime]`, or `vocalbin[audio]` to
-include microphone input.
+¹ With `vocalbin[realtime]`. OpenAI's text-to-speech endpoint shuts down on 2027-01-06.
+
+Every voice accepts text chunks; the providers without a check mark collect them
+first. Recording from a microphone and playing audio are left to your application;
+the [examples](https://github.com/mathisarends/vocalbin/blob/main/examples/microphone.py) show both.
 
 ## Explore the library
 
@@ -158,11 +145,10 @@ The guides go from simple to advanced:
 
 | Task | Guide |
 | --- | --- |
-| Set options, read results and handle errors | [Clients, handles and results](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/handles.md) |
+| Set options, read results and handle errors | [Voices, transcribers and results](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/voices-and-transcribers.md) |
 | Play audio as it arrives | [Streaming](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/streaming.md) |
-| Swap providers or bring your own SDK client | [Ports and shared clients](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/ports.md) |
+| Swap providers or bring your own SDK object | [Ports and shared connections](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/ports.md) |
 | Build a voice conversation with interruptions | [Live conversations](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/conversations.md) |
-| Transcribe or translate live with OpenAI | [OpenAI realtime](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/realtime.md) |
 | Reduce the time to first audio | [Latency](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/latency.md) |
 
 The [API reference](https://github.com/mathisarends/vocalbin/blob/main/docs/reference/api.md)

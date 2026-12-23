@@ -1,61 +1,60 @@
-# Ports and shared clients
+# Ports and shared connections
 
-## Share one client
+## Depend on a port
 
-A client owns connections and credentials. Create it when the application starts,
-pass handles to the code that needs them, and close it at shutdown with
-`async with` or `await client.aclose()`.
-
-## Depend on a capability
-
-The handles implement small abstract base classes, the ports. Application code
-can depend on one of them instead of on a provider:
+Application code can depend on two small abstract base classes instead of on a
+provider:
 
 | Port | Method | Implemented by |
 | --- | --- | --- |
-| `TextToSpeech` | `generate(text)`, `stream(text)` | every TTS handle |
-| `IncrementalTextToSpeech` | `stream(text chunks)`, `session()` | Cartesia, Deepgram TTS handles |
-| `SpeechToText` | `transcribe(audio)` | OpenAI, Deepgram, ElevenLabs STT handles |
-| `StreamingSpeechToText` | `listen(audio chunks)` | Cartesia, Deepgram Flux, OpenAI Realtime |
-| `Connectable` | `connect()` | Cartesia, Deepgram and Piper TTS handles; Cartesia and Piper clients |
-| `AsyncClosable` | `aclose()`, `async with` | every client |
+| `Voice` | `speak(text)`, `warm_up()` | Cartesia, Deepgram, ElevenLabs, Piper |
+| `Transcriber[Recording]` | `listen(recording)` | OpenAI, Deepgram, ElevenLabs |
+| `Transcriber[LiveAudio]` | `listen(live_audio)` | OpenAI, Deepgram, Cartesia |
+
+Both have `aclose()` and work with `async with`.
 
 ```python
-from vocalbin import TextToSpeech
+from vocalbin import Recording, Transcriber, Voice
 
 
-async def announce(tts: TextToSpeech, text: str) -> bytes:
-    return (await tts.generate(text)).data
+async def echo(voice: Voice, transcriber: Transcriber[Recording], text: str) -> str:
+    return (await transcriber.listen(await voice.speak(text))).text
 ```
 
-Provider-specific options stay on the handle, which is created where the provider
-is chosen. The port carries only what all providers share.
+The type parameter says what a transcriber can listen to. A type checker therefore
+rejects `cartesia.Transcriber()` here, because Cartesia listens to live audio only.
+
+Provider-specific options stay where the object is created. The port carries only what
+all providers share.
 
 ## Bring your own SDK object
 
-Every client accepts the provider's own SDK object, which lets you share one
-configured instance (custom `base_url`, timeouts, retries, proxies). An injected
-object stays owned by you: vocalbin neither loads credentials for it nor closes it.
+Every remote provider accepts its own SDK object. Use this to configure a `base_url`,
+timeouts, retries or a proxy, and to share one connection pool between a voice and a
+transcriber:
 
 ```python
-from openai import AsyncOpenAI
+import httpx2
 
-from vocalbin import openai
+from vocalbin import elevenlabs
 
-sdk = AsyncOpenAI(max_retries=5)
-client = openai.Client(sdk_client=sdk)
-# ... use client.tts() and client.stt(), then close it yourself:
-await sdk.close()
+headers = {"xi-api-key": key}
+async with httpx2.AsyncClient(headers=headers, proxy=proxy) as http:
+    voice = elevenlabs.Voice(voice_id, http=http)
+    transcriber = elevenlabs.Transcriber(http=http)
 ```
+
+An injected object stays yours: vocalbin neither loads credentials for it nor closes
+it.
 
 | Provider | Argument | Object |
 | --- | --- | --- |
-| OpenAI | `sdk_client=` | `openai.AsyncOpenAI` |
-| Cartesia | `sdk_client=` | `cartesia.AsyncCartesia` |
-| Deepgram | `sdk_client=` | `deepgram.AsyncDeepgramClient` |
-| ElevenLabs | `http_client=` | `httpx2.AsyncClient` with an `xi-api-key` header |
-| Piper | `voice=` | an already loaded `piper.PiperVoice` |
+| OpenAI | `sdk=` | `openai.AsyncOpenAI` |
+| Cartesia | `sdk=` | `cartesia.AsyncCartesia` |
+| Deepgram | `sdk=` | `deepgram.AsyncDeepgramClient` |
+| ElevenLabs | `http=` | `httpx2.AsyncClient` with an `xi-api-key` header |
+| Piper | first argument | an already loaded `piper.PiperVoice` |
 
-For calls vocalbin does not cover, the remote clients expose the wrapped object as
-`client.sdk`, or `client.http` for ElevenLabs. When configuring `http_client=` on
+For calls vocalbin does not cover, `voice.sdk` and `transcriber.sdk` (`http` for
+ElevenLabs) expose the object in use. When configuring `http_client=` on
 `AsyncOpenAI`, use an `httpx2.AsyncClient`.

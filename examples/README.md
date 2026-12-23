@@ -10,7 +10,7 @@ The examples form a learning path in three stages. Read each stage in numeric or
 Run one from the repository root:
 
 ```bash
-uv run python -m examples.getting_started.01_speak
+uv run --extra deepgram python -m examples.getting_started.01_speak
 ```
 
 The [examples guide](../docs/guides/examples.md) describes every example.

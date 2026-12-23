@@ -7,14 +7,12 @@ Run `uv run smelt check --strict-coverage --fail-on warning` before committing.
   modules such as `__init__.py` and `__main__.py` keep their standard names.
 - Use absolute imports everywhere, including package re-exports in `__init__.py`.
 - Model provider interfaces with `ABC` and `@abstractmethod`, not `Protocol`.
-- Keep provider ports beside the models they describe: speech ports in
-  `vocalbin/ports.py`, realtime ports in `vocalbin/openai/realtime/ports.py`.
-- Keep the realtime package self-contained: it must not import
-  any other `vocalbin` module except `vocalbin/openai/credentials.py`.
-- Keep credential loading beside each provider's client (e.g.
+- Keep the ports in `vocalbin/ports.py`. Every provider implements them in
+  `voice.py` and `transcriber.py`.
+- Keep credential loading beside each provider's connection (e.g.
   `vocalbin/openai/credentials.py`, `vocalbin/cartesia/credentials.py`) and use
   `pydantic-settings`. Providers with no remote credentials (e.g. the local
-  `vocalbin/piper/config.py`) follow the same beside-the-client,
+  `vocalbin/piper/config.py`) follow the same beside-the-connection,
   `pydantic-settings` pattern but are named `config.py`, not `credentials.py`.
 - Declare `__all__` only in `__init__.py`; regular modules must not repeat their
   public names in a trailing `__all__`.
