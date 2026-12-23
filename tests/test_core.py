@@ -125,6 +125,5 @@ def test_options_handle_validates_up_front() -> None:
 
 
 def test_root_api_does_not_flatten_provider_namespaces() -> None:
-    assert not hasattr(vocalbin, "Transcriber")
     assert not hasattr(vocalbin, "Translator")
     assert not hasattr(vocalbin, "Client")

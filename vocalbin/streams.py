@@ -1,11 +1,19 @@
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Generator,
+)
 from contextlib import suppress
 from enum import Enum
 from types import TracebackType
 from typing import Any, Self
 
 from vocalbin.audio import Audio, AudioFormat
+from vocalbin.events import Event, TurnEnd
+from vocalbin.transcript import Transcript
 
 
 class Flush(Enum):
@@ -107,15 +115,58 @@ class Stream[T]:
             await self._source.aclose()
 
 
-class SpeechStream(Stream[bytes]):
+class Speech(Stream[bytes]):
     def __init__(self, source: AsyncGenerator[bytes], format: AudioFormat) -> None:
         super().__init__(source)
         self.format = format
 
-    async def read(self) -> Audio:
+    def __await__(self) -> Generator[Any, None, Audio]:
+        return self._read().__await__()
+
+    async def _read(self) -> Audio:
         async with self:
             chunks = [chunk async for chunk in self]
         return Audio(b"".join(chunks), self.format)
+
+
+class Transcription(Stream[Event]):
+    def __await__(self) -> Generator[Any, None, Transcript]:
+        return self._first_turn().__await__()
+
+    async def _first_turn(self) -> Transcript:
+        async with self:
+            async for event in self:
+                if isinstance(event, TurnEnd):
+                    return Transcript(
+                        text=event.transcript, raw=event.model_dump(mode="json")
+                    )
+        return Transcript(text="", raw="")
+
+
+class RecordingTranscription[TranscriptT: Transcript](Transcription):
+    def __init__(self, request: Callable[[], Awaitable[TranscriptT]]) -> None:
+        self._request = request
+        self._transcript: TranscriptT | None = None
+        super().__init__(self._single_turn())
+
+    def __await__(self) -> Generator[Any, None, TranscriptT]:
+        return self._complete().__await__()
+
+    async def _single_turn(self) -> AsyncGenerator[Event]:
+        self._transcript = await self._request()
+        yield TurnEnd(transcript=self._transcript.text)
+
+    async def _complete(self) -> TranscriptT:
+        async with self:
+            await anext(self, None)
+        if self._transcript is None:
+            raise RuntimeError("The transcription was cancelled before it finished.")
+        return self._transcript
+
+
+class SpeechStream(Speech):
+    async def read(self) -> Audio:
+        return await self
 
 
 class SpeechSession(SpeechStream):
