@@ -7,7 +7,8 @@ from vocalbin.cartesia.credentials import Credentials
 from vocalbin.cartesia.errors import translate_errors
 from vocalbin.cartesia.stt import SpeechToText, SpeechToTextOptions
 from vocalbin.cartesia.tts import TextToSpeech, TextToSpeechOptions
-from vocalbin.errors import TextToSpeechError
+from vocalbin.connections import KEEPALIVE_SECONDS
+from vocalbin.errors import TextToSpeechError, translate_network_errors
 from vocalbin.ports import AsyncClosable, Connectable
 
 if TYPE_CHECKING:
@@ -65,7 +66,10 @@ class Client(AsyncClosable, Connectable):
                 await self._close_tts_socket()
             if self._tts_socket is None:
                 manager = self._sdk.tts.websocket_connect()
-                with translate_errors(TextToSpeechError):
+                with (
+                    translate_errors(TextToSpeechError),
+                    translate_network_errors(TextToSpeechError, provider="cartesia"),
+                ):
                     self._tts_socket = await manager.__aenter__()
                 self._tts_socket_manager = manager
             return self._tts_socket
@@ -97,7 +101,15 @@ def _create_sdk_client(api_key: str | None) -> AsyncCartesia:
     if api_key is None:
         api_key = Credentials().api_key.get_secret_value()
     try:
-        from cartesia import AsyncCartesia
+        import httpx
+        from cartesia import AsyncCartesia, DefaultAsyncHttpxClient
     except ImportError as exc:
         raise ImportError("Cartesia support requires `vocalbin[cartesia]`.") from exc
-    return AsyncCartesia(api_key=api_key)
+    http_client = DefaultAsyncHttpxClient(
+        limits=httpx.Limits(
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=KEEPALIVE_SECONDS,
+        )
+    )
+    return AsyncCartesia(api_key=api_key, http_client=http_client)

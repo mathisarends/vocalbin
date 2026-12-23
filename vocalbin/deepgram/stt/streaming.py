@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, AsyncIterable
+from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any, Required, Self, TypedDict, Unpack, cast
 
 from vocalbin import events, ports
@@ -11,7 +13,7 @@ from vocalbin.deepgram.stt.models import (
     StreamingSpeechToTextConfig,
     StreamingSpeechToTextOptions,
 )
-from vocalbin.errors import SpeechToTextError
+from vocalbin.errors import SpeechToTextError, translate_network_errors
 from vocalbin.handles import OptionsHandle
 from vocalbin.streams import Stream
 from vocalbin.tasks import stop_task
@@ -24,6 +26,8 @@ if TYPE_CHECKING:
     )
 
     from vocalbin.deepgram.client import Client
+
+logger = logging.getLogger(__name__)
 
 _TURN_EVENTS: dict[str, type[events.TurnEvent]] = {
     "StartOfTurn": deepgram_events.TurnStart,
@@ -72,9 +76,11 @@ class StreamingSpeechToText(
         self, config: StreamingSpeechToTextConfig, audio: AsyncIterable[bytes]
     ) -> AsyncGenerator[events.Event]:
         with translate_errors(SpeechToTextError):
-            async with self._sdk.listen.v2.connect(
-                **_query_params(config)
-            ) as connection:
+            async with AsyncExitStack() as cleanup:
+                with translate_network_errors(SpeechToTextError, provider="deepgram"):
+                    connection = await cleanup.enter_async_context(
+                        self._sdk.listen.v2.connect(**_query_params(config))
+                    )
                 sender = asyncio.create_task(_send_audio(connection, audio))
                 responses = connection.__aiter__()
                 receiver = asyncio.ensure_future(anext(responses))
@@ -100,7 +106,8 @@ class StreamingSpeechToText(
                         except StopAsyncIteration:
                             break
 
-                        yield _normalize_event(message)
+                        if (event := _normalize_event(message)) is not None:
+                            yield event
                         receiver = asyncio.ensure_future(anext(responses))
                 finally:
                     await stop_task(receiver)
@@ -131,9 +138,10 @@ def _query_value(value: list[str] | str | float) -> list[str] | str:
     return value if isinstance(value, list) else str(value)
 
 
-def _normalize_event(message: V2SocketClientResponse) -> events.Event:
+def _normalize_event(message: V2SocketClientResponse) -> events.Event | None:
     if isinstance(message, bytes):
-        raise ValueError("Unsupported Deepgram STT binary message.")
+        logger.debug("Ignoring binary Deepgram STT message")
+        return None
     payload = message if isinstance(message, dict) else message.model_dump()
     message_type = payload.get("type")
     match message_type:
@@ -154,12 +162,12 @@ def _normalize_event(message: V2SocketClientResponse) -> events.Event:
         case "TurnInfo":
             turn_event = _TURN_EVENTS.get(payload["event"])
             if turn_event is None:
-                raise ValueError(
-                    f"Unsupported Deepgram STT turn event: {payload['event']}"
-                )
+                logger.debug("Ignoring Deepgram turn event %s", payload["event"])
+                return None
             fields_without_wire_type = {
                 key: value for key, value in payload.items() if key != "type"
             }
             return turn_event.model_validate(fields_without_wire_type)
         case _:
-            raise ValueError(f"Unsupported Deepgram STT message type: {message_type}")
+            logger.debug("Ignoring Deepgram STT message %s", message_type)
+            return None

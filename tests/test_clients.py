@@ -234,11 +234,13 @@ async def test_owned_sdk_client_is_closed_by_context_manager(
 ) -> None:
     sdk = FakeSdk()
 
-    def create_sdk(*, api_key: str) -> AsyncOpenAI:
+    def create_sdk(*, api_key: str, http_client: Any) -> AsyncOpenAI:
         assert api_key == "explicit-key"
+        assert http_client.limits.keepalive_expiry == 120
         return cast(AsyncOpenAI, sdk)
 
     monkeypatch.setattr(openai.client, "AsyncOpenAI", create_sdk)
+    monkeypatch.setattr(openai.client, "DefaultAsyncHttpxClient", SimpleNamespace)
 
     async with Client(api_key="explicit-key") as client:
         assert client.sdk is sdk

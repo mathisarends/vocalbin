@@ -13,6 +13,7 @@ from vocalbin.openai.realtime.base import (
     TRANSLATION_SPEC,
     RealtimeSessionSpec,
 )
+from vocalbin.openai.realtime.errors import TranscriptionFailedError
 from vocalbin.openai.realtime.events import (
     Error,
     SessionConnected,
@@ -308,7 +309,8 @@ class Transcriber(
             case "conversation.item.input_audio_transcription.completed":
                 self._pending_transcriptions.discard(payload["item_id"])
             case "conversation.item.input_audio_transcription.failed":
-                raise RuntimeError(payload["error"]["message"])
+                error = payload["error"]
+                raise TranscriptionFailedError(error["message"], code=error.get("code"))
         event = self._spec.parse_event(payload)
         return None if _is_redundant_final_commit(event) else event
 

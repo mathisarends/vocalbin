@@ -504,12 +504,16 @@ async def test_cartesia_context_manager_closes_owned_resources(
     sdk = FakeSdk([context])
     monkeypatch.setenv("CARTESIA_API_KEY", "environment-key")
 
-    def create_sdk_client(*, api_key: str) -> Any:
+    def create_sdk_client(*, api_key: str, http_client: Any) -> Any:
         assert api_key == "environment-key"
         return sdk
 
     monkeypatch.setitem(
-        sys.modules, "cartesia", SimpleNamespace(AsyncCartesia=create_sdk_client)
+        sys.modules,
+        "cartesia",
+        SimpleNamespace(
+            AsyncCartesia=create_sdk_client, DefaultAsyncHttpxClient=SimpleNamespace
+        ),
     )
 
     async with Client() as client:
@@ -538,10 +542,17 @@ def test_cartesia_client_uses_the_official_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(
-        sys.modules, "cartesia", SimpleNamespace(AsyncCartesia=SimpleNamespace)
+        sys.modules,
+        "cartesia",
+        SimpleNamespace(
+            AsyncCartesia=SimpleNamespace, DefaultAsyncHttpxClient=SimpleNamespace
+        ),
     )
 
-    assert Client(api_key="key").sdk.api_key == "key"
+    sdk = cast(Any, Client(api_key="key").sdk)
+
+    assert sdk.api_key == "key"
+    assert sdk.http_client.limits.keepalive_expiry == 120
 
 
 def test_cartesia_client_explains_the_missing_optional_dependency(

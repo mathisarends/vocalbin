@@ -287,7 +287,12 @@ async def test_cartesia_stt_closes_the_client_it_owns(
     sdk = FakeSdk(FakeConnection([]))
     monkeypatch.setenv("CARTESIA_API_KEY", "environment-key")
     monkeypatch.setitem(
-        sys.modules, "cartesia", SimpleNamespace(AsyncCartesia=lambda *, api_key: sdk)
+        sys.modules,
+        "cartesia",
+        SimpleNamespace(
+            AsyncCartesia=lambda *, api_key, http_client: sdk,
+            DefaultAsyncHttpxClient=SimpleNamespace,
+        ),
     )
 
     async with Client() as client:
@@ -296,9 +301,12 @@ async def test_cartesia_stt_closes_the_client_it_owns(
     assert sdk.closed
 
 
-async def test_cartesia_stt_rejects_unknown_provider_event() -> None:
-    connection = FakeConnection([event("future.event")])
+async def test_cartesia_stt_continues_after_an_unknown_provider_event() -> None:
+    connection = FakeConnection(
+        [event("future.event"), event("turn.end", request_id="id", transcript="Hi")]
+    )
     stt = client_for(FakeSdk(connection)).stt()
 
-    with pytest.raises(ValueError, match="Unsupported Cartesia STT event type"):
-        await collect(stt.listen(audio_stream(b"audio")))
+    assert await collect(stt.listen(audio_stream(b"audio"))) == [
+        events.TurnEnd(request_id="id", transcript="Hi")
+    ]

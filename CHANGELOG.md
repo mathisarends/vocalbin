@@ -50,6 +50,9 @@
 ### Added
 
 - `vocalbin.openai.realtime` exports `PCM_SAMPLE_RATE`.
+- `vocalbin.openai.realtime.TranscriptionFailedError` with a `code` is raised when
+  OpenAI cannot transcribe a committed turn. It is a `RuntimeError`, which was raised
+  before.
 
 ### Changed
 
@@ -61,6 +64,21 @@
   sibling modules imported together do not share a prefix. The checks also cover
   duplicate `StrEnum`s, mutually exclusive flags, repeated `Annotated` parameters,
   mutable fields on frozen models and discriminator names.
+- The clients of OpenAI, ElevenLabs, Deepgram and Cartesia keep idle HTTP connections
+  for 120 seconds instead of 5, so a turn after a pause skips the handshake. SDK and
+  HTTP clients you inject keep their own limits.
+
+### Fixed
+
+- Refused connections, rejected WebSocket handshakes, dropped connections and failed
+  transcriptions raise `TextToSpeechError` or `SpeechToTextError` for every provider.
+  Before, some of them surfaced as `OSError`, `RuntimeError` or exceptions of
+  `websockets` and `httpx2`; the original stays available as `__cause__`. The realtime
+  `Transcriber` and `Translator` still raise the original exceptions.
+- Cartesia and Deepgram `listen()` skip event types they do not know and log them at
+  debug level. Before, a new provider event ended the conversation with a `ValueError`.
+- Deepgram text to speech opens sockets of parallel streams at the same time. Before,
+  each stream waited for the handshakes of the streams ahead of it.
 
 ## [0.11.0] - 2026-12-08
 

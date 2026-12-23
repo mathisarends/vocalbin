@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Unpack
 
+from vocalbin.connections import KEEPALIVE_SECONDS
 from vocalbin.deepgram.credentials import Credentials
 from vocalbin.deepgram.stt import (
     SpeechToText,
@@ -74,5 +75,13 @@ def _create_sdk_client(
         from deepgram import AsyncDeepgramClient
     except ImportError as exc:
         raise ImportError("Deepgram support requires `vocalbin[deepgram]`.") from exc
-    http_client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+    http_client = httpx.AsyncClient(
+        timeout=60.0,
+        follow_redirects=True,
+        limits=httpx.Limits(
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=KEEPALIVE_SECONDS,
+        ),
+    )
     return AsyncDeepgramClient(api_key=api_key, httpx_client=http_client), http_client

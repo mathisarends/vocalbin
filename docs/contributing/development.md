@@ -41,6 +41,10 @@ when a provider changes.
   opens after the cancellation still has to be closed.
 - `Stream.cancel()` interrupts the waiting consumer as `asyncio.timeout()` does. A
   cancellation requested by anyone else still propagates.
+- HTTPX closes idle connections after 5 seconds, which is shorter than most pauses in
+  a conversation. The clients raise the limit to `KEEPALIVE_SECONDS`.
+- `OSError` is translated only while connecting, because later it can come from the
+  caller's own audio or text source.
 - `AudioFormat.sample_rate` is `None` when a provider does not document the rate of
   a compressed codec.
 
@@ -73,6 +77,7 @@ when a provider changes.
 
 ### Cartesia
 
+- The SDK does not wrap handshake and connection errors of `websockets`.
 - The SDK routes messages to one queue per context. Closing the socket only stops its
   listener, so the receive iterator never ends. The stream also watches
   `wait_closed()`.

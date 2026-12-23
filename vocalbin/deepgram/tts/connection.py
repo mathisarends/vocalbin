@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 from pydantic import BaseModel
 
 from vocalbin.deepgram.tts.models import FlushMode, TextToSpeechConfig
-from vocalbin.errors import TextToSpeechError
+from vocalbin.errors import TextToSpeechError, translate_network_errors
 from vocalbin.streams import Flush
 from vocalbin.tasks import stop_task
 
@@ -180,60 +180,56 @@ class SocketLease:
 class SocketPool:
     def __init__(self, sdk: AsyncDeepgramClient) -> None:
         self._sdk = sdk
-        self._warm: dict[_Key, _WarmSocket] = {}
-        self._lifecycle_lock = asyncio.Lock()
-        self._temporary: set[AsyncExitStack] = set()
+        self._warm: dict[_Key, _Socket] = {}
+        self._temporary: set[_Socket] = set()
         self._wait_for_flush_slot = _WaitForFlushSlot()
         self._closed = False
 
     async def connect(self, config: TextToSpeechConfig) -> None:
         self._check_open()
         socket = self._warm.setdefault(
-            _key(config.socket_params()), _WarmSocket(partial(self._manager, config))
+            _key(config.socket_params()), _Socket(partial(self._manager, config))
         )
-        async with socket.lock:
+        async with socket.turn_lock:
             await self._open(socket)
 
     @asynccontextmanager
     async def acquire(self, config: TextToSpeechConfig) -> AsyncGenerator[SocketLease]:
         warm = self._warm.get(_key(config.socket_params()))
         if warm is None:
-            async with AsyncExitStack() as socket:
-                async with self._lifecycle_lock:
-                    self._check_open()
-                    manager = self._manager(config)
-                    connection = await socket.enter_async_context(manager)
-                    self._temporary.add(socket)
+            socket = _Socket(partial(self._manager, config))
+            self._temporary.add(socket)
+            try:
+                connection = await self._open(socket)
+                yield self._lease(connection, config)
+            finally:
                 try:
-                    yield self._lease(connection, config)
+                    await socket.close()
                 finally:
                     self._temporary.remove(socket)
             return
 
-        async with warm.lock:
+        async with warm.turn_lock:
             connection = await self._open(warm)
             lease = self._lease(connection, config)
             try:
                 yield lease
             finally:
                 if not lease.is_complete:
-                    async with self._lifecycle_lock:
-                        await warm.close()
+                    await warm.close()
 
     async def aclose(self) -> None:
-        async with self._lifecycle_lock:
-            self._closed = True
-            async with AsyncExitStack() as cleanup:
-                for temporary in self._temporary:
-                    cleanup.push_async_callback(temporary.aclose)
-                for warm in self._warm.values():
-                    cleanup.push_async_callback(warm.close)
-            self._warm.clear()
+        self._closed = True
+        async with AsyncExitStack() as cleanup:
+            for socket in (*self._temporary, *self._warm.values()):
+                cleanup.push_async_callback(socket.close)
+        self._warm.clear()
 
-    async def _open(self, socket: _WarmSocket) -> _Connection:
-        async with self._lifecycle_lock:
+    async def _open(self, socket: _Socket) -> _Connection:
+        async with socket.lifecycle_lock:
             self._check_open()
-            return await socket.open()
+            with translate_network_errors(TextToSpeechError, provider="deepgram"):
+                return await socket.open()
 
     def _check_open(self) -> None:
         if self._closed:
@@ -253,18 +249,19 @@ class SocketPool:
         )
 
 
-class _WarmSocket:
+class _Socket:
     def __init__(
         self, connect: Callable[[], AbstractAsyncContextManager[_Connection]]
     ) -> None:
-        self.lock = asyncio.Lock()
+        self.turn_lock = asyncio.Lock()
+        self.lifecycle_lock = asyncio.Lock()
         self._connect = connect
         self._connection: _Connection | None = None
         self._manager: AbstractAsyncContextManager[_Connection] | None = None
 
     async def open(self) -> _Connection:
         if _is_closed_by_peer(self._connection):
-            await self.close()
+            await self._release()
         if self._connection is None:
             manager = self._connect()
             self._connection = await manager.__aenter__()
@@ -272,6 +269,10 @@ class _WarmSocket:
         return self._connection
 
     async def close(self) -> None:
+        async with self.lifecycle_lock:
+            await self._release()
+
+    async def _release(self) -> None:
         manager = self._manager
         self._manager = None
         self._connection = None
