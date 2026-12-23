@@ -60,7 +60,6 @@ async def live_calls(transcriber: Transcriber[LiveAudio]) -> None:
 
 async def speech_calls(
     cartesia_tts: cartesia.TextToSpeech,
-    deepgram_stt: deepgram.SpeechToText,
     openai_tts: openai.TextToSpeech,
     piper_tts: piper.TextToSpeech,
     text: AsyncIterable[str],
@@ -77,7 +76,6 @@ async def speech_calls(
         await session.finish()
         async for chunk in session:
             assert_type(chunk, bytes)
-    assert_type(await deepgram_stt.transcribe(b"audio"), deepgram.Transcript)
     assert_type(await openai_tts.generate("Hallo", instructions=None), Audio)
     assert_type(openai_tts.with_options(speed=1.1), openai.TextToSpeech)
     async with openai_tts.stream("Hallo", voice="cedar") as speech:
@@ -196,30 +194,15 @@ def cartesia_preconnect(
     return tts, client
 
 
-def deepgram_preconnect(tts: deepgram.TextToSpeech) -> Connectable:
-    return tts
-
-
-async def deepgram_client_calls(
-    client: deepgram.Client, text: AsyncIterable[str], audio: AsyncIterable[bytes]
-) -> None:
-    tts = client.tts(flush_on=deepgram.FlushMode.CHUNK)
-    assert_type(tts, deepgram.TextToSpeech)
-    assert_type(tts.with_options(model="aura-2-luna-en"), deepgram.TextToSpeech)
-    async for chunk in tts.stream(text, flush_on=deepgram.FlushMode.FIRST_CHUNK):
-        assert_type(chunk, bytes)
-    assert_type(tts.session(sample_rate=16000), SpeechSession)
-    nova = client.stt(language="de")
-    assert_type(nova, deepgram.SpeechToText)
-    assert_type(await nova.transcribe(b"audio", smart_format=True), deepgram.Transcript)
-    flux = client.streaming_stt(eot_threshold=0.8)
-    assert_type(flux, deepgram.StreamingSpeechToText)
-    assert_type(flux.listen(audio, keyterms=["vocalbin"]), Stream[events.Event])
-    incremental: vocalbin.IncrementalTextToSpeech = tts
-    batch: SpeechToText = nova
-    streaming: vocalbin.StreamingSpeechToText = flux
-    closable: AsyncClosable = client
-    assert_type(incremental, vocalbin.IncrementalTextToSpeech)
-    assert_type(batch, SpeechToText)
-    assert_type(streaming, vocalbin.StreamingSpeechToText)
-    assert_type(closable, AsyncClosable)
+async def deepgram_calls(text: AsyncIterable[str]) -> None:
+    voice = deepgram.Voice("aura-2-luna-en")
+    assert_type(voice.with_options("flux-alexis-en", speed=1.1), deepgram.Voice)
+    assert_type(voice.options, deepgram.VoiceConfig)
+    transcriber = deepgram.Transcriber(language="de", keyterms=["vocalbin"])
+    transcript = await transcriber.listen(Path("call.mp3"))
+    assert_type(transcript, deepgram.Transcript)
+    turns = transcriber.listen(LiveAudio(silence(), sample_rate=16_000))
+    assert_type(turns, Transcription)
+    await voice_calls(voice, text)
+    await recording_calls(transcriber)
+    await live_calls(transcriber)

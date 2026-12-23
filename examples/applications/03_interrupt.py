@@ -1,18 +1,17 @@
-"""Run with: uv run python -m examples.applications.04_interrupt"""
+"""Run with: uv run --extra deepgram python -m examples.applications.03_interrupt"""
 
 import asyncio
 
 from dotenv import load_dotenv
 
-from vocalbin import SpeechStream
-from vocalbin.openai import Client, TextToSpeechFormat
+from vocalbin import Speech, deepgram
 
 load_dotenv()
 
 TEXT = "This is a long answer that nobody will listen to until the end. " * 10
 
 
-async def play(speech: SpeechStream) -> int:
+async def play(speech: Speech) -> int:
     played = 0
     async with speech:
         async for chunk in speech:
@@ -23,9 +22,8 @@ async def play(speech: SpeechStream) -> int:
 
 
 async def main() -> None:
-    async with Client() as client:
-        tts = client.tts(response_format=TextToSpeechFormat.PCM)
-        speech = tts.stream(TEXT)
+    async with deepgram.Voice() as voice:
+        speech = voice.speak(TEXT)
         playback = asyncio.create_task(play(speech))
 
         await asyncio.sleep(3)

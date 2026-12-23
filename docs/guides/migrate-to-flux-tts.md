@@ -1,19 +1,14 @@
 # Migrate to Deepgram Flux TTS
 
-Upgrade the application dependency and set `DEEPGRAM_API_KEY` in the process
-environment. If your application declares `deepgram-sdk` separately or passes
-an `AsyncDeepgramClient` via `sdk_client=`, use `deepgram-sdk>=7.19,<8`.
-
-```bash
-uv add 'vocalbin[deepgram]>=0.10.0'
-```
+Flux is Deepgram's conversational family of voices. It needs `vocalbin[deepgram]` and
+`DEEPGRAM_API_KEY`. If your application declares `deepgram-sdk` separately or passes
+an `AsyncDeepgramClient` as `sdk=`, use `deepgram-sdk>=7.19,<8`.
 
 ## Choose a voice
 
-Pass the voice ID as `model=` on `deepgram.Client.tts()`. Flux voice IDs are
-strings. `TextToSpeechModel` contains Aura 2 IDs. Use one of these Flux IDs to
-try the integration, then audition voices using your application's text.
-[Deepgram voice catalog](https://developers.deepgram.com/docs/flux-tts/voices)
+Pass a Flux voice ID to `deepgram.Voice`. Try one of these, then audition voices from
+the [Deepgram voice catalog](https://developers.deepgram.com/docs/flux-tts/voices)
+with your application's text.
 
 | Language | Voices to try |
 | --- | --- |
@@ -21,67 +16,50 @@ try the integration, then audition voices using your application's text.
 | German | `flux-janine-de`, `flux-benjamin-de` |
 | Spanish | `flux-carmen-es`, `flux-alfredo-es` |
 
-### From Deepgram Aura
-
-Change the model ID where your app creates the TTS handle. If your app stores
-the ID in a settings file or environment variable, update it there.
-`aura-2-thalia-en` is the default when `model=` is omitted.
+Coming from Aura, only the ID changes:
 
 ```diff
--tts = client.tts(model="aura-2-thalia-en")
-+tts = client.tts(model="flux-haley-en")
+-voice = deepgram.Voice("aura-2-thalia-en")
++voice = deepgram.Voice("flux-haley-en")
 ```
 
-### From another TTS provider
+Coming from another provider, replace the place that creates the voice. Code that
+depends on `vocalbin.Voice` stays as it is.
 
-Create the handle with `vocalbin.deepgram.Client` and pass it to the code that
-consumes `vocalbin.TextToSpeech` or `vocalbin.IncrementalTextToSpeech`. Set
-provider-specific options where you create the handle. For example, replace
-the old voice setting with Deepgram's `model=` and select Deepgram's `encoding`
-and `sample_rate` for your playback pipeline.
+## What Flux adds
 
 ```python
-from pathlib import Path
-
-from vocalbin.deepgram import Client
+from vocalbin import deepgram
 
 
 async def write_greeting() -> None:
-    async with Client() as client:
-        tts = client.tts(model="flux-janine-de", speed=0.95)
-        audio = await tts.generate("Guten Tag! Wie kann ich Ihnen helfen?")
-        Path("greeting.wav").write_bytes(audio.data)
+    async with deepgram.Voice("flux-janine-de", speed=0.95) as voice:
+        audio = await voice.speak("Guten Tag! Wie kann ich Ihnen helfen?")
+        audio.save("greeting.wav")
 ```
+
+- `speed` from `0.5` to `1.5` in `0.05` steps
+- `expressivity` from `-2` to `2` (beta)
+- `normalize_volume=False` opts out of Deepgram's loudness normalization
+- PCM also at 44.1 kHz: `format=AudioFormat(Encoding.PCM_S16LE, 44_100)`
+
+Aura rejects these options. Reset them to `None` when you derive an Aura voice from a
+Flux voice, and the format too if it uses 44.1 kHz.
 
 ## Stream audio and handle interruptions
 
-Flux streaming yields headerless audio. Configure the player from
-`speech.format` before writing the first chunk. `linear16` defaults to 24 kHz
-and also supports 44.1 kHz with Flux. `connect()` warms a socket for that
-handle's voice and audio options.
-
 ```python
-async def play_reply(client, phrases, player):
-    tts = client.tts(model="flux-haley-en", sample_rate=24_000)
-    await tts.connect()
-    async with tts.stream(phrases) as speech:
+async def play_reply(voice, answer, player):
+    await voice.warm_up()
+    async with voice.speak(answer) as speech:
         player.open(speech.format)
         async for chunk in speech:
             await player.write(chunk)
 ```
 
-`phrases` can be a string or an async iterable of text chunks. Keep spaces
-between successive phrases. Start with `flush_on=FlushMode.END` for one response per
-Flux turn. Each flush ends the current turn, and audio can arrive before that
-flush. With `session()`, `flush()` lets your app end a turn and `finish()` ends
-text input. [Deepgram WebSocket migration guide](https://developers.deepgram.com/docs/flux-tts/migrating)
+`answer` can be a string or an async iterable of text chunks. Flux decides itself when
+it has enough text to start speaking; one call to `speak()` is one Flux turn.
 
 On barge-in, stop playback, discard buffered audio in the player, and call
-`speech.cancel()`. When Flux synthesis is still active, vocalbin sends
-`Interrupt` before closing the socket.
-
-Flux supports `speed` from `0.5` to `1.5` in `0.05` steps, beta `expressivity`
-from `-2` to `2`, and `normalize_volume=False` to opt out of Deepgram's default
-loudness normalization. Use a fresh handle or reset these options to `None`
-when switching a Flux handle to Aura. Reset `sample_rate` too if the Flux
-handle uses 44.1 kHz.
+`speech.cancel()`. When Flux is still speaking, vocalbin sends `Interrupt` before
+closing the socket.

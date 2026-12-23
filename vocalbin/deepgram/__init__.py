@@ -1,49 +1,19 @@
 from vocalbin.deepgram import events
-from vocalbin.deepgram.client import Client
 from vocalbin.deepgram.credentials import Credentials
-from vocalbin.deepgram.stt import (
-    SpeechToText,
-    SpeechToTextConfig,
-    SpeechToTextEncoding,
-    SpeechToTextModel,
-    SpeechToTextOptions,
-    StreamingSpeechToText,
-    StreamingSpeechToTextConfig,
-    StreamingSpeechToTextEncoding,
-    StreamingSpeechToTextModel,
-    StreamingSpeechToTextOptions,
-    Transcript,
-)
-from vocalbin.deepgram.tts import (
-    AudioContainer,
-    AudioEncoding,
-    FlushMode,
-    TextToSpeech,
-    TextToSpeechConfig,
-    TextToSpeechModel,
-    TextToSpeechOptions,
-)
+from vocalbin.deepgram.live import TurnDetection
+from vocalbin.deepgram.recording import Transcript
+from vocalbin.deepgram.speech import VoiceConfig, VoiceOptions
+from vocalbin.deepgram.transcriber import Transcriber, TranscriberOptions
+from vocalbin.deepgram.voice import Voice
 
 __all__ = [
-    "AudioContainer",
-    "AudioEncoding",
-    "Client",
     "Credentials",
-    "FlushMode",
-    "SpeechToText",
-    "SpeechToTextConfig",
-    "SpeechToTextEncoding",
-    "SpeechToTextModel",
-    "SpeechToTextOptions",
-    "StreamingSpeechToText",
-    "StreamingSpeechToTextConfig",
-    "StreamingSpeechToTextEncoding",
-    "StreamingSpeechToTextModel",
-    "StreamingSpeechToTextOptions",
-    "TextToSpeech",
-    "TextToSpeechConfig",
-    "TextToSpeechModel",
-    "TextToSpeechOptions",
+    "Transcriber",
+    "TranscriberOptions",
     "Transcript",
+    "TurnDetection",
+    "Voice",
+    "VoiceConfig",
+    "VoiceOptions",
     "events",
 ]

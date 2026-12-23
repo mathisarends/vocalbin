@@ -1,160 +1,105 @@
 # Deepgram
 
-Install `vocalbin[deepgram]`. Reads `DEEPGRAM_API_KEY`. The client offers three
-handles: `tts()` for Aura and Flux TTS, `stt()` for complete recordings with Nova, and
-`streaming_stt()` for live conversations with Flux.
+Install `vocalbin[deepgram]`. Reads `DEEPGRAM_API_KEY`.
 
-## Speech to text
+## Voice
+
+```python
+from collections.abc import AsyncIterator
+
+from vocalbin import deepgram
+
+
+async def answer(text: AsyncIterator[str]) -> None:
+    async with deepgram.Voice("aura-2-thalia-en") as voice:
+        await voice.warm_up()  # optional: keep a socket open for this voice
+        async with voice.speak(text) as speech:
+            async for chunk in speech:
+                await send_to_player(chunk)
+```
+
+At Deepgram the voice ID includes the model and the language. Editors complete the
+Aura 2 voices. IDs beginning with `flux-` select the newer Flux family; see
+[migrate to Flux TTS](../guides/migrate-to-flux-tts.md) for voices to try.
+
+| Option | Values |
+| --- | --- |
+| `format` | PCM (default), µ-law, A-law, WAV, MP3, Opus, AAC or FLAC |
+| `speed`, `expressivity`, `normalize_volume` | Flux only |
+
+A complete text has at most 2000 characters.
+
+vocalbin chooses the transport. Text that arrives in chunks uses a WebSocket, and so
+does everything after `warm_up()`; a complete text otherwise uses one HTTP request.
+Compressed formats and WAV exist over HTTP only, so they wait for the complete text.
+See [latency](../guides/latency.md#reuse-a-prepared-connection) for how sockets are
+reused and [when Deepgram speaks](../guides/latency.md#when-deepgram-speaks).
+
+## Transcriber
+
+One transcriber listens to recordings with Nova and to live audio with Flux. Without
+`model=` it picks the model that fits the call.
+
+| Option | Applies to |
+| --- | --- |
+| `model`, `language`, `keyterms` | both |
+| `smart_format`, `punctuate`, `paragraphs`, `utterances`, `diarize`, `filler_words`, `numerals`, `profanity_filter`, `detect_language` | recordings |
+| `turn_detection` | live audio |
+
+### Recordings
 
 ```python
 from pathlib import Path
 
-from vocalbin.deepgram import Client
+from vocalbin import deepgram
 
 
-async def transcribe(audio: Path) -> str:
-    async with Client() as client:
-        stt = client.stt(smart_format=True)
-        transcript = await stt.transcribe(audio, keyterms=["vocalbin"])
-    return transcript.text
+async def transcribe(recording: Path) -> str:
+    async with deepgram.Transcriber(smart_format=True) as transcriber:
+        return (await transcriber.listen(recording)).text
 ```
 
-File uploads read bounded 64 KiB chunks off the event loop and close the file
-when the request finishes or is cancelled. For raw, headerless audio, supply
-both `encoding` and `sample_rate`; omit both for containerized recordings.
-`keyterms` are Nova 3 only. The returned `Transcript` adds `confidence`,
+Models are `nova-3` (default), `nova-3-general`, `nova-3-medical` and `nova-2`.
+`language` is one code, or `"multi"` for a recording that mixes languages. `keyterms`
+need Nova 3. The returned `deepgram.Transcript` adds `confidence`,
 `detected_language` and `request_id`.
 
-## Live speech to text
+Files are uploaded in chunks of 64 KiB, read off the event loop. Headerless µ-law and
+A-law recordings need an `Audio` whose format names the `sample_rate`.
+
+### Live audio
 
 ```python
-from collections.abc import AsyncIterator
-
-from vocalbin import events
-from vocalbin.deepgram import Client
+from vocalbin import LiveAudio, deepgram
+from vocalbin.deepgram import events
 
 
-async def first_turn(client: Client, audio: AsyncIterator[bytes]) -> str:
-    stt = client.streaming_stt(
-        sample_rate=16000, eager_eot_threshold=0.6, eot_threshold=0.8
-    )
-    async with stt.listen(audio) as turns:
-        async for event in turns:
-            match event:
-                case events.TurnEnd(transcript=transcript):
-                    return transcript
-    return ""
-```
-
-Flux emits the shared `Connected`, `TurnStart`, `TurnUpdate`, `TurnEagerEnd`,
-`TurnResume` and `TurnEnd` events. Deepgram's versions
-(`vocalbin.deepgram.events`) extend them with `turn_index`, `words` (including
-their timings) and `end_of_turn_confidence`, so code written against
-`vocalbin.events` works unchanged. Non-fatal notices from Deepgram arrive as
-`vocalbin.deepgram.events.StreamWarning` and do not end the stream.
-`eager_eot_threshold` must not exceed `eot_threshold` (default `0.7`).
-
-`flux-general-multi` follows several languages on one connection.
-`language_hints` narrow down which ones to expect, and every turn reports what
-was heard in `languages` and the hints in effect in `languages_hinted`. `flux-general-en` rejects hints before connecting.
-
-```python
-from collections.abc import AsyncIterator
-
-from vocalbin.deepgram import Client, StreamingSpeechToTextModel, events
-
-
-async def follow(client: Client, audio: AsyncIterator[bytes]) -> None:
-    stt = client.streaming_stt(
-        model=StreamingSpeechToTextModel.FLUX_GENERAL_MULTI,
-        language_hints=["de", "en"],
-    )
-    async with stt.listen(audio) as turns:
+async def follow(microphone: LiveAudio) -> None:
+    async with (
+        deepgram.Transcriber(language=["de", "en"]) as transcriber,
+        transcriber.listen(microphone) as turns,
+    ):
         async for event in turns:
             match event:
                 case events.TurnEnd(transcript=transcript, languages=languages):
                     print(languages, transcript)
 ```
 
-## Text to speech
+English, which is also the default, uses `flux-general-en`. Any other language, or
+several, use `flux-general-multi` with these languages as hints. Encodings are
+`pcm_s16le`, `mulaw` and `alaw`.
 
-```python
-from vocalbin.deepgram import Client, TextToSpeechModel
+`vocalbin.deepgram.events` extends the shared events with `turn_index`, `words`
+including their timings, `end_of_turn_confidence`, `languages` and
+`languages_hinted`. Code written against `vocalbin.events` works unchanged. Notices
+from Deepgram arrive as `StreamWarning` and do not end the transcription.
 
+`turn_detection=deepgram.TurnDetection(...)` tunes the turns:
 
-async def speak(client: Client) -> None:
-    tts = client.tts(model=TextToSpeechModel.AURA_2_THALIA_EN)
-    wav = await tts.generate("Hello from vocalbin!")
+| Field | Range | Default |
+| --- | --- | --- |
+| `eot_threshold` | `0.5` to `0.9` | `0.7` |
+| `eager_eot_threshold` | `0.3` to `0.9`, at most `eot_threshold` | off |
+| `eot_timeout_ms` | `500` to `60000` | Deepgram's |
 
-    await tts.connect()  # keep a socket open for these options
-    async with tts.stream("Hello!") as speech:
-        async for chunk in speech:
-            await send_to_player(chunk)
-```
-
-`generate()` returns what the REST API produces, a WAV file by default.
-`stream()` and `session()` use the WebSocket API, which carries headerless
-`linear16`, `mulaw` or `alaw`; compressed encodings are rejected before
-connecting.
-
-Select a [Flux TTS voice](https://developers.deepgram.com/docs/flux-tts/voices)
-with `client.tts(model="flux-haley-en")`. Model strings beginning with `flux-`
-use Speak v2. Flux supports `speed` (0.5–1.5 in 0.05 steps), `expressivity`
-(beta, integers from −2 to 2), and `normalize_volume` (on by default). For
-`linear16` audio, Flux also supports `sample_rate=44100`.
-See the [Flux TTS migration guide](../guides/migrate-to-flux-tts.md) for upgrade
-steps and example voices.
-
-Deepgram fixes voice and audio format per socket and carries one request at a
-time:
-
-- Without `connect()`, every stream opens and closes its own socket.
-- After `tts.connect()`, streams with exactly that handle's options reuse one
-  socket and run one after another; other options still use their own socket.
-  Connect a second handle (`tts.with_options(...)`) to keep a second voice warm.
-- An error, a cancellation or an early exit discards the socket so the next
-  request starts cleanly.
-
-For an unfinished Flux stream, vocalbin sends `Interrupt` before closing.
-Playback position belongs to the audio player, so this interrupt omits the
-playback offset.
-
-### Flushing
-
-For text chunks, `flush_on` decides when vocalbin sends a flush:
-`FlushMode.END` (default) once at the end, `FlushMode.FIRST_CHUNK` additionally
-right after the first chunk, `FlushMode.CHUNK` after every chunk. `session()` ignores `flush_on` and
-synthesizes exactly where you call `flush()`.
-
-Flux can produce audio before a flush. Each flush ends a Flux turn, and the
-stream yields all of that turn's audio before it counts the turn as complete.
-
-```python
-from vocalbin.deepgram import FlushMode
-
-tts = client.tts(flush_on=FlushMode.FIRST_CHUNK)
-async with tts.stream(phrase_stream) as speech:
-    async for chunk in speech:
-        await send_to_player(chunk)
-```
-
-[Deepgram limits Aura flushes to 20 per 60 seconds](https://developers.deepgram.com/docs/tts-ws-flush).
-vocalbin waits when that budget is exhausted, across all Aura streams of one
-client. Feed phrases rather than individual LLM tokens, especially with
-`flush_on=FlushMode.CHUNK`; frequent flushes can affect speech naturalness.
-
-[The latency guide](../guides/latency.md) compares the policies.
-
-## Models and formats
-
-**Speech to text**: `nova-3`, `nova-3-general`, `nova-3-medical`, and `nova-2`
-over REST.
-
-**Live speech to text**: `flux-general-en` and `flux-general-multi` over the
-realtime WebSocket with native turn detection. Input encodings are `linear16`,
-`mulaw`, and `alaw`.
-
-**Text to speech** uses Aura voices such as `aura-2-thalia-en` and Flux voices
-such as `flux-haley-en`. REST encodings include `linear16`, `mulaw`, `alaw`, `mp3`,
-`opus`, `flac`, and `aac`, optionally wrapped in a `wav` or `ogg` container.
-`bit_rate` applies to the compressed encodings only.
+`TurnEagerEnd` and `TurnResume` arrive only with an `eager_eot_threshold`.

@@ -14,47 +14,39 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from vocalbin.deepgram import Client, SpeechToText
+from vocalbin.deepgram import Transcriber, Voice
 
 load_dotenv()
 
-OUTPUT_DIR = Path(__file__).parent.parent / "output"
-SAMPLE = OUTPUT_DIR / "deepgram_sample.wav"
+SAMPLE = Path(__file__).parent.parent / "output" / "deepgram_sample.wav"
 SAMPLE_TEXT = "Good morning, this is a transcription test for vocalbin."
 
 
-async def from_path(stt: SpeechToText) -> None:
-    transcript = await stt.transcribe(SAMPLE, smart_format=True)
-    print(f"from_path: {transcript.text!r}, confidence {transcript.confidence}")
+async def defaults(transcriber: Transcriber) -> None:
+    transcript = await transcriber.listen(SAMPLE)
+    print(f"defaults: {transcript.text!r}, confidence {transcript.confidence}")
 
 
-async def from_bytes(stt: SpeechToText) -> None:
-    transcript = await stt.transcribe(SAMPLE.read_bytes())
-    print(f"from_bytes: {transcript.text!r}")
+async def annotated(transcriber: Transcriber) -> None:
+    speakers = transcriber.with_options(
+        keyterms=["vocalbin"], smart_format=True, diarize=True
+    )
+    transcript = await speakers.listen(SAMPLE)
+    print(f"annotated: {transcript.text!r}, request {transcript.request_id}")
 
 
-async def with_keyterms(stt: SpeechToText) -> None:
-    # A derived handle keeps its options for every call made through it.
-    annotated = stt.with_options(keyterms=["vocalbin"], punctuate=True, diarize=True)
-    transcript = await annotated.transcribe(SAMPLE)
-    print(f"with_keyterms: {transcript.text!r}, request {transcript.request_id}")
-
-
-async def ensure_sample(client: Client) -> None:
+async def ensure_sample() -> None:
     if SAMPLE.exists():
         return
-    audio = await client.tts().generate(SAMPLE_TEXT)
-    OUTPUT_DIR.mkdir(exist_ok=True)
-    SAMPLE.write_bytes(audio.data)
+    async with Voice() as voice:
+        (await voice.speak(SAMPLE_TEXT)).save(SAMPLE)
 
 
 async def main() -> None:
-    async with Client() as client:
-        await ensure_sample(client)
-        stt = client.stt()
-        await from_path(stt)
-        await from_bytes(stt)
-        await with_keyterms(stt)
+    await ensure_sample()
+    async with Transcriber() as transcriber:
+        await defaults(transcriber)
+        await annotated(transcriber)
 
 
 if __name__ == "__main__":
