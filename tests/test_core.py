@@ -10,13 +10,10 @@ from vocalbin import (
     Container,
     Encoding,
     ProviderError,
-    SpeechToTextError,
-    TextToSpeechError,
     Transcript,
     VocalbinError,
     events,
 )
-from vocalbin.handles import OptionsHandle
 from vocalbin.options import change
 
 
@@ -47,7 +44,7 @@ def test_audio_carries_its_format_and_hides_bytes_from_repr() -> None:
 
 
 def test_provider_errors_share_one_base_and_keep_provider_details() -> None:
-    error = TextToSpeechError(
+    error = ProviderError(
         "quota exceeded",
         provider="cartesia",
         error_code="quota",
@@ -55,9 +52,7 @@ def test_provider_errors_share_one_base_and_keep_provider_details() -> None:
         request_id="req-1",
     )
 
-    assert isinstance(error, ProviderError)
     assert isinstance(error, VocalbinError)
-    assert issubclass(SpeechToTextError, ProviderError)
     assert str(error) == "quota exceeded"
     assert (error.provider, error.error_code) == ("cartesia", "quota")
     assert (error.status_code, error.request_id) == (429, "req-1")
@@ -88,45 +83,6 @@ def test_transcript_keeps_the_raw_payload() -> None:
     assert Transcript(text="hi", raw="hi").raw == "hi"
 
 
-class _Config(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    voice: str = "default-voice"
-    speed: float | None = None
-
-
-class _Handle(OptionsHandle[str, _Config]):
-    def __init__(self, client: str, **options: object) -> None:
-        super().__init__(client, _Config, options)
-
-
-def test_options_handle_inherits_only_explicit_options() -> None:
-    handle = _Handle("client", voice="cedar", speed=1.2)
-
-    assert handle.options == _Config(voice="cedar", speed=1.2)
-    assert handle._resolve({}) == handle.options
-    assert handle._resolve({"speed": None}) == _Config(voice="cedar")
-    assert handle._resolve({"voice": "ash"}) == _Config(voice="ash", speed=1.2)
-
-
-def test_options_handle_derives_an_independent_handle() -> None:
-    handle = _Handle("client", voice="cedar")
-
-    derived = handle._derive({"speed": 0.9})
-
-    assert derived is not handle
-    assert derived._client == "client"
-    assert derived.options == _Config(voice="cedar", speed=0.9)
-    assert handle.options == _Config(voice="cedar")
-
-
-def test_options_handle_validates_up_front() -> None:
-    with pytest.raises(ValidationError, match="unknown"):
-        _Handle("client", unknown=True)
-    with pytest.raises(ValidationError, match="speed"):
-        _Handle("client")._resolve({"speed": "fast"})
-
-
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -155,6 +111,20 @@ def test_changed_options_are_validated(changes: dict[str, Any], message: str) ->
         change(Config(), changes)
 
 
-def test_root_api_does_not_flatten_provider_namespaces() -> None:
-    assert not hasattr(vocalbin, "Translator")
-    assert not hasattr(vocalbin, "Client")
+def test_root_api_is_provider_neutral() -> None:
+    assert vocalbin.__all__ == [
+        "Audio",
+        "AudioFormat",
+        "Container",
+        "Encoding",
+        "LiveAudio",
+        "ProviderError",
+        "Recording",
+        "Speech",
+        "Transcriber",
+        "Transcript",
+        "Transcription",
+        "VocalbinError",
+        "Voice",
+        "events",
+    ]

@@ -2,26 +2,19 @@ from collections.abc import AsyncIterable, AsyncIterator
 from pathlib import Path
 from typing import assert_type
 
-import vocalbin
 from vocalbin import (
-    AsyncClosable,
     Audio,
     AudioFormat,
-    Connectable,
     LiveAudio,
     Recording,
     Speech,
-    SpeechSession,
-    SpeechStream,
-    SpeechToText,
-    Stream,
-    TextToSpeech,
     Transcriber,
     Transcript,
     Transcription,
     Voice,
     cartesia,
     deepgram,
+    elevenlabs,
     events,
     openai,
     piper,
@@ -56,49 +49,6 @@ async def live_calls(transcriber: Transcriber[LiveAudio]) -> None:
             assert_type(event, events.Event)
     recording = Path("call.mp3")
     transcriber.listen(recording)  # type: ignore[arg-type]  # -- must be rejected
-
-
-async def speech_calls(
-    piper_tts: piper.TextToSpeech,
-) -> None:
-    assert_type(await piper_tts.generate("Hallo", speaker_id=None), Audio)
-    assert_type(piper_tts.stream("Hallo", max_buffer_chunks=4), SpeechStream)
-
-
-async def provider_neutral_calls(tts: TextToSpeech, stt: SpeechToText) -> None:
-    assert_type(await tts.generate("Hallo"), Audio)
-    assert_type(tts.stream("Hallo"), SpeechStream)
-    assert_type(await stt.transcribe(b"audio"), Transcript)
-
-
-async def capability_calls(
-    tts: vocalbin.IncrementalTextToSpeech,
-    stt: vocalbin.StreamingSpeechToText,
-    owned: AsyncClosable,
-    text: AsyncIterable[str],
-    audio: AsyncIterable[bytes],
-) -> None:
-    async for chunk in tts.stream(text):
-        assert_type(chunk, bytes)
-    assert_type(tts.session(), SpeechSession)
-    async with stt.listen(audio) as turns:
-        assert_type(turns, Stream[events.Event])
-        async for event in turns:
-            assert_type(event, events.Event)
-    async with owned:
-        await owned.aclose()
-
-
-def piper_client_calls(client: piper.Client) -> tuple[TextToSpeech, Connectable]:
-    tts = client.tts(speaker_id=1)
-    assert_type(tts, piper.TextToSpeech)
-    assert_type(tts.with_options(length_scale=1.1), piper.TextToSpeech)
-    assert_type(client.audio_format, AudioFormat)
-    return tts, client
-
-
-async def preconnect(tts: Connectable) -> None:
-    await tts.connect()
 
 
 async def openai_calls(recording: Audio) -> None:
@@ -140,3 +90,20 @@ async def deepgram_calls(text: AsyncIterable[str]) -> None:
     await voice_calls(voice, text)
     await recording_calls(transcriber)
     await live_calls(transcriber)
+
+
+async def elevenlabs_calls(text: AsyncIterable[str]) -> None:
+    voice = elevenlabs.Voice("voice-id", model="eleven_flash_v2_5")
+    assert_type(voice.options, elevenlabs.VoiceConfig)
+    transcriber = elevenlabs.Transcriber(language="de")
+    assert_type(transcriber.options, elevenlabs.TranscriberConfig)
+    await voice_calls(voice, text)
+    await recording_calls(transcriber)
+    await live_calls(transcriber)  # type: ignore[arg-type]  # -- takes recordings only
+
+
+async def piper_calls(text: AsyncIterable[str]) -> None:
+    voice = piper.Voice("voices/en.onnx", speaker_id=1, max_buffer_chunks=4)
+    assert_type(voice.with_options(length_scale=1.1), piper.Voice)
+    assert_type(voice.options, piper.VoiceConfig)
+    await voice_calls(voice, text)

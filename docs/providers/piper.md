@@ -5,32 +5,36 @@ text-to-speech engine. Install `vocalbin[piper]`, download a voice model, and
 pass its path or set `PIPER_MODEL_PATH` (and optionally `PIPER_CONFIG_PATH`):
 
 ```python
-from vocalbin.piper import Client
+from vocalbin import piper
 
 
 async def speak() -> None:
-    async with Client("voices/en_US-lessac-medium.onnx") as client:
-        await client.connect()  # load the model now, off the event loop
-        tts = client.tts(length_scale=1.1)
-
-        audio = await tts.generate("Hello from vocalbin!")
-
-        async with tts.stream("This text is streamed.") as speech:
+    async with piper.Voice("voices/en_US-lessac-medium.onnx") as voice:
+        await voice.warm_up()  # load the model now, off the event loop
+        async with voice.speak("Hello from vocalbin!") as speech:
             async for chunk in speech:
                 await send_to_player(chunk)
 ```
 
-Creating a client never loads the model. `connect()` loads it once in a worker
-thread; without it the first synthesis does. Output is raw 16-bit PCM at the
-voice's sample rate, reported on `audio.format` and `speech.format`.
+Creating a voice never loads the model. `warm_up()` loads it once in a worker
+thread; without it the first speech does. Variants from `with_options()` share the
+loaded model. Output is raw 16-bit PCM at the model's sample rate, reported on
+`audio.format` and `speech.format`.
 
-Streaming synthesizes in a background thread and keeps at most
-`max_buffer_chunks` pending chunks (default `2`). The thread waits when that
-buffer is full; leaving the stream wakes it and releases queued audio. A chunk
-already being synthesized must finish before teardown completes.
+## Options
 
-## Voices and options
+Any locally installed Piper voice model works (`.onnx` and `.onnx.json`).
 
-Any locally installed Piper voice model (`.onnx` + `.onnx.json`). `speaker_id`
-selects a speaker for multi-speaker models; `length_scale`, `noise_scale`, and
-`noise_w_scale` tune speaking rate and expressiveness.
+| Option | Meaning |
+| --- | --- |
+| `speaker_id` | the speaker of a multi-speaker model |
+| `length_scale` | speaking rate; larger is slower |
+| `noise_scale`, `noise_w_scale` | variation of tone and rhythm |
+| `max_buffer_chunks` | audio chunks synthesized ahead of the reader, default `2` |
+
+Synthesis runs in a background thread, which waits when the buffer is full. Leaving
+the speech wakes it and releases queued audio. A chunk already being synthesized must
+finish before that completes.
+
+`speak()` collects text chunks and speaks once the text is complete. Piper has no
+transcriber.

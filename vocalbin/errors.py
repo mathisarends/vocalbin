@@ -23,19 +23,9 @@ class ProviderError(VocalbinError):
         self.request_id = request_id
 
 
-class TextToSpeechError(ProviderError):
-    pass
-
-
-class SpeechToTextError(ProviderError):
-    pass
-
-
 @contextmanager
-def translate_network_errors(
-    error_type: type[ProviderError] = ProviderError, *, provider: str
-) -> Iterator[None]:
+def translate_network_errors(*, provider: str) -> Iterator[None]:
     try:
         yield
     except OSError as exc:
-        raise error_type(str(exc) or type(exc).__name__, provider=provider) from exc
+        raise ProviderError(str(exc) or type(exc).__name__, provider=provider) from exc
