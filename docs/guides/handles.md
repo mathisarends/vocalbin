@@ -87,6 +87,9 @@ derive from `ProviderError`, which carries `provider`, `error_code`,
 reported before a request is sent, as `ValueError` or pydantic's
 `ValidationError`.
 
+Network failures such as a refused or dropped connection are provider failures as
+well. The original exception is available as `error.__cause__`.
+
 ```python
 from vocalbin import ProviderError
 

@@ -35,7 +35,7 @@ architecture:
     cartesia:
       modules: [vocalbin.cartesia]
       may_depend_on: [core]
-      third_party: {allow: [cartesia, pydantic, pydantic_settings]}
+      third_party: {allow: [cartesia, httpx, pydantic, pydantic_settings, websockets]}
     deepgram:
       modules: [vocalbin.deepgram]
       may_depend_on: [core]
@@ -61,7 +61,7 @@ architecture:
     extras:
       realtime: {imports: [websockets]}
       audio: {imports: [numpy, sounddevice, soxr]}
-      cartesia: {imports: [cartesia]}
+      cartesia: {imports: [cartesia, httpx]}
       piper: {imports: [piper]}
       deepgram: {imports: [deepgram, httpx]}
   importers:

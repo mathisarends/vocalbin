@@ -10,6 +10,9 @@ the provider receives text as it is produced.
 Create one client per application and close it during shutdown. Handles share
 the client's connections, so creating them per request costs nothing.
 
+Clients keep idle HTTP connections for 120 seconds. An injected SDK or HTTP client
+keeps its own limits; HTTPX closes idle connections after 5 seconds by default.
+
 Cartesia, Deepgram TTS and Piper implement `vocalbin.Connectable`. Call
 `connect()` before the first turn; it prepares the provider without generating
 speech.

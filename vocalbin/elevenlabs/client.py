@@ -2,6 +2,7 @@ from typing import Unpack
 
 import httpx2
 
+from vocalbin.connections import KEEPALIVE_SECONDS
 from vocalbin.elevenlabs.credentials import Credentials
 from vocalbin.elevenlabs.stt import SpeechToText, SpeechToTextOptions
 from vocalbin.elevenlabs.tts import TextToSpeech, TextToSpeechOptions
@@ -50,4 +51,9 @@ def _create_http_client(api_key: str | None) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         headers={"xi-api-key": credentials.api_key.get_secret_value()},
         timeout=httpx2.Timeout(120, connect=10),
+        limits=httpx2.Limits(
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=KEEPALIVE_SECONDS,
+        ),
     )

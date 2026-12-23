@@ -1,3 +1,7 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+
 class VocalbinError(Exception):
     pass
 
@@ -25,3 +29,13 @@ class TextToSpeechError(ProviderError):
 
 class SpeechToTextError(ProviderError):
     pass
+
+
+@contextmanager
+def translate_network_errors(
+    error_type: type[ProviderError], *, provider: str
+) -> Iterator[None]:
+    try:
+        yield
+    except OSError as exc:
+        raise error_type(str(exc) or type(exc).__name__, provider=provider) from exc

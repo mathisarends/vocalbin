@@ -105,31 +105,20 @@ async def test_deepgram_sdk_carries_a_flux_conversation() -> None:
     assert turn.languages_hinted == ["de", "en"]
 
 
-@pytest.mark.parametrize(
-    ("message", "error", "match"),
-    [
-        (
-            {
-                "type": "Error",
-                "sequence_id": 0,
-                "code": "INVALID",
-                "description": "Bad audio",
-            },
-            SpeechToTextError,
-            "Bad audio",
-        ),
-        ({"type": "NewMessage"}, ValueError, "message type: NewMessage"),
-    ],
-)
-async def test_deepgram_sdk_reports_flux_failures(
-    message: dict[str, Any], error: type[Exception], match: str
-) -> None:
+async def test_deepgram_sdk_reports_flux_failures_after_unknown_messages() -> None:
     async def handler(socket: Any) -> None:
         await socket.recv()
-        await socket.send(json.dumps(message))
+        await socket.send(json.dumps({"type": "NewMessage"}))
+        failure = {
+            "type": "Error",
+            "sequence_id": 0,
+            "code": "INVALID",
+            "description": "Bad audio",
+        }
+        await socket.send(json.dumps(failure))
 
     async with deepgram_server(handler) as client:
-        with pytest.raises(error, match=match):
+        with pytest.raises(SpeechToTextError, match="Bad audio"):
             async with client.streaming_stt().listen(audio()) as turns:
                 await anext(turns)
 

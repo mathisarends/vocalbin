@@ -95,8 +95,7 @@ class TextToSpeech(
 
                 if sender in done:
                     sender_pending = False
-                    with translate_errors(TextToSpeechError):
-                        sender.result()
+                    sender.result()
 
                 if receiver not in done:
                     if disconnected in done:
@@ -145,13 +144,16 @@ async def _send_text(
     sent_text = False
     async for chunk in text:
         if isinstance(chunk, Flush):
-            await context.push("", flush=True)
+            with translate_errors(TextToSpeechError):
+                await context.push("", flush=True)
         elif chunk:
-            await context.push(chunk)
+            with translate_errors(TextToSpeechError):
+                await context.push(chunk)
             sent_text = True
     if not sent_text:
         raise ValueError("The text stream must contain at least one non-empty chunk.")
-    await context.no_more_inputs()
+    with translate_errors(TextToSpeechError):
+        await context.no_more_inputs()
 
 
 async def _let_sdk_unregister_context(responses: AsyncIterator[Any]) -> None:

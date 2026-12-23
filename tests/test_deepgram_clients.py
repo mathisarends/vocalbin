@@ -127,6 +127,7 @@ class FakeSdk:
 class FakeTransport:
     def __init__(self) -> None:
         self.closed = False
+        self.keepalive_seconds: float | None = None
 
     async def aclose(self) -> None:
         self.closed = True
@@ -145,8 +146,9 @@ class FakeDeepgramModules:
         return self.client
 
     def create_transport(
-        self, *, timeout: float, follow_redirects: bool
+        self, *, timeout: float, follow_redirects: bool, limits: Any
     ) -> FakeTransport:
+        self.transport.keepalive_seconds = limits.keepalive_expiry
         return self.transport
 
 
@@ -181,7 +183,9 @@ def deepgram_sdk(monkeypatch: pytest.MonkeyPatch) -> FakeDeepgramModules:
         SimpleNamespace(AsyncDeepgramClient=modules.create_client),
     )
     monkeypatch.setitem(
-        sys.modules, "httpx", SimpleNamespace(AsyncClient=modules.create_transport)
+        sys.modules,
+        "httpx",
+        SimpleNamespace(AsyncClient=modules.create_transport, Limits=SimpleNamespace),
     )
     return modules
 
@@ -518,6 +522,7 @@ def test_deepgram_client_uses_the_official_sdk(
     assert client.sdk is deepgram_sdk.client
     assert deepgram_sdk.api_keys == ["key"]
     assert deepgram_sdk.client_transports == [deepgram_sdk.transport]
+    assert deepgram_sdk.transport.keepalive_seconds == 120
 
 
 def test_deepgram_client_explains_the_missing_dependency(
@@ -757,6 +762,60 @@ async def test_deepgram_close_during_connect_releases_the_late_socket(
         await asyncio.gather(opening, closing)
 
     assert sdk.v1.connection.closed
+
+
+async def test_deepgram_opens_independent_sockets_at_the_same_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeSdk()
+    all_handshakes_started = asyncio.Barrier(3)
+
+    class HandshakeManager(FakeManager):
+        async def __aenter__(self) -> FakeConnection:
+            await all_handshakes_started.wait()
+            return self.connection
+
+    monkeypatch.setattr(
+        sdk.v1, "connect", lambda **params: HandshakeManager(FlushingConnection())
+    )
+    async with asyncio.timeout(5), Client(sdk_client=cast(Any, sdk)) as client:
+        tts = client.tts()
+        audio = await asyncio.gather(
+            collect(tts.stream("one")),
+            collect(tts.stream("two")),
+            client.tts(sample_rate=16000).connect(),
+        )
+
+    assert audio == [[b"one"], [b"two"], None]
+
+
+async def test_deepgram_close_during_a_stream_handshake_releases_its_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeSdk(FlushingConnection())
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowManager(FakeManager):
+        async def __aenter__(self) -> FakeConnection:
+            entered.set()
+            await release.wait()
+            return self.connection
+
+    monkeypatch.setattr(
+        sdk.v1, "connect", lambda **params: SlowManager(sdk.v1.connection)
+    )
+    client = Client(sdk_client=cast(Any, sdk))
+    async with asyncio.timeout(5):
+        streaming = asyncio.create_task(collect(client.tts().stream("Moin")))
+        await entered.wait()
+        closing = asyncio.create_task(client.aclose())
+        await asyncio.sleep(0)
+        assert not closing.done()
+        release.set()
+        await closing
+        assert sdk.v1.connection.closed
+        await streaming
 
 
 async def test_deepgram_serializes_requests_without_mixing_audio() -> None:

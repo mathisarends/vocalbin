@@ -374,29 +374,28 @@ async def test_deepgram_streaming_stt_raises_typed_provider_error() -> None:
     assert connection.closed
 
 
-async def test_deepgram_streaming_stt_rejects_unknown_messages() -> None:
-    connection = FakeConnection([ConnectedMessage(type="Metadata", request_id="id")])
-    service = make_streaming_stt(FakeStreamingClient(connection))
-
-    with pytest.raises(ValueError, match="Unsupported Deepgram STT message type"):
-        await collect(service.listen(audio_stream(b"audio")))
-
-
 @pytest.mark.parametrize(
     "message",
     [
+        pytest.param(
+            ConnectedMessage(type="Metadata", request_id="id"), id="unknown-model"
+        ),
+        pytest.param(TurnInfoMessage(request_id="id", event="Shrug"), id="turn-event"),
         pytest.param({"type": "NewMessage"}, id="unknown-type"),
         pytest.param({}, id="no-type"),
         pytest.param(b"binary", id="binary"),
     ],
 )
-async def test_deepgram_streaming_stt_rejects_untyped_messages(message: Any) -> None:
-    connection = FakeConnection([message])
+async def test_deepgram_streaming_stt_continues_after_unknown_messages(
+    message: Any,
+) -> None:
+    turn = TurnInfoMessage(request_id="id", event="EndOfTurn", transcript="Hi")
+    connection = FakeConnection([message, turn])
     service = make_streaming_stt(FakeStreamingClient(connection))
 
-    with pytest.raises(ValueError, match="Unsupported Deepgram STT"):
-        await collect(service.listen(audio_stream(b"audio")))
+    (received,) = await collect(service.listen(audio_stream(b"audio")))
 
+    assert received.transcript == "Hi"
     assert connection.closed
 
 
@@ -451,14 +450,6 @@ async def test_deepgram_streaming_stt_reports_languages_and_word_timings() -> No
     ]
     assert turn.languages == ["de"]
     assert turn.languages_hinted == ["de", "en"]
-
-
-async def test_deepgram_streaming_stt_rejects_unknown_turn_events() -> None:
-    connection = FakeConnection([TurnInfoMessage(request_id="id", event="Shrug")])
-    service = make_streaming_stt(FakeStreamingClient(connection))
-
-    with pytest.raises(ValueError, match="Unsupported Deepgram STT turn event"):
-        await collect(service.listen(audio_stream(b"audio")))
 
 
 async def test_deepgram_streaming_stt_rejects_empty_audio() -> None:
