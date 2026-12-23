@@ -1,10 +1,9 @@
 # Contributing to vocalbin
 
 Thanks for your interest in improving `vocalbin`. This project is intentionally
-small: a typed, asynchronous wrapper around OpenAI's speech, realtime
-transcription, and realtime translation APIs. A small API surface, clear types,
-few required dependencies and predictable behavior matter more than a long
-feature list.
+small: a typed, asynchronous library for text to speech and speech to text with
+several providers. A small API surface, clear types, few required dependencies and
+predictable behavior matter more than a long feature list.
 
 ## Scope: read the Vision first
 
@@ -16,9 +15,8 @@ A change is in scope only if you can answer **yes** to the five questions listed
 under _"Guideline for pull requests"_ in [`vision.md`](vision.md) — in
 short:
 
-1. Does it directly support one of vocalbin's request-response or realtime OpenAI
-   audio flows?
-2. Does it fit the existing request/response/port/client boundaries without adding
+1. Does it directly support speaking or transcribing?
+2. Does it fit `Voice`, `Transcriber` and the shared results without
    application-specific dependencies?
 3. Does the public API stay small, async, typed and understandable?
 4. Is the added dependency or complexity justified by a concrete benefit?
@@ -32,7 +30,7 @@ separate package, not here.
 
 ```bash
 uv sync
-uv sync --extra audio
+uv sync --all-extras
 uv run mypy
 uv run pytest
 ```
@@ -47,12 +45,11 @@ These follow [`AGENTS.md`](AGENTS.md):
 
 - Use absolute imports everywhere, including package re-exports in `__init__.py`.
 - Model provider interfaces with `ABC` and `@abstractmethod`, not `Protocol`.
-  Keep the provider ports beside the models they describe: speech ports in
-  `vocalbin/ports.py`, realtime ports in `vocalbin/openai/realtime/ports.py`.
+  Keep the ports in `vocalbin/ports.py`.
 - Do not write comments; keep docstrings to ports and other ABCs. Put a non-obvious
   reason into a name, a test name or the
   [provider notes](docs/contributing/development.md#provider-behavior-the-code-relies-on).
-- Validate model capabilities up front (see `vocalbin/openai/stt/models.py`) and keep
+- Validate model capabilities up front (see `vocalbin/openai/recording/models.py`) and keep
   raw provider data available on responses rather than discarding it.
 
 ## Pull requests

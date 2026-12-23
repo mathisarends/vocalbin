@@ -2,82 +2,103 @@
 
 ## [Unreleased]
 
+This release redesigns the public API around two objects: a `Voice` that speaks and a
+`Transcriber` that listens. Every call has to be updated. Read these five changes first,
+because old code can keep running with a different result or has no direct successor:
+
+1. **OpenAI text to speech is removed.** OpenAI shuts down all of its models on
+   2027-01-06. Switch to a voice of another provider.
+2. **Audio is raw 16-bit PCM at 24 kHz by default**, instead of MP3 (ElevenLabs) or WAV
+   (Deepgram `generate()`). Writing `audio.data` to
+   `hello.mp3` now produces a broken file. Use `audio.save("hello.wav")` or request
+   `format=AudioFormat(Encoding.MP3)`.
+3. **`Transcriber` means something new.** It was OpenAI's live session. Now it is the one
+   way to transcribe, for recordings and live audio of every provider.
+4. **The microphone is gone**, and with it the `audio` extra. Copy
+   `examples/microphone.py` into your application and pass it as `LiveAudio`.
+5. **Speech translation is removed** without a replacement. Stay on 0.11 or use the
+   OpenAI SDK directly if you need `Translator`.
+
 ### Breaking
 
 | Before | After |
 | --- | --- |
-| Cartesia `client.tts(..., timeout=3)`, `tts.options.timeout` | `client.tts(..., timeout_seconds=3)`, `tts.options.timeout_seconds` |
-| `from vocalbin.openai.realtime import Provider` | `from vocalbin.openai.realtime import OpenAIProvider` |
-| `from vocalbin.cartesia.tts import Voice` | `from vocalbin.cartesia import Voice` |
-| Deepgram `flush_on="end"`, `"first_chunk"`, `"chunk"` | `flush_on=FlushMode.END`, `FlushMode.FIRST_CHUNK`, `FlushMode.CHUNK` from `vocalbin.deepgram` |
+| `async with deepgram.Client() as client`, `client.tts(model="aura-2-luna-en")` | `async with deepgram.Voice("aura-2-luna-en") as voice` |
+| `client.stt(...)`, `client.streaming_stt(...)` | `openai.Transcriber(...)`, `deepgram.Transcriber(...)` and so on |
+| `await tts.generate(text)` | `await voice.speak(text)` |
+| `tts.stream(text)`, `tts.stream(chunks)` | `voice.speak(text)`, `voice.speak(chunks)` |
+| `await speech.read()` | `await voice.speak(text)` |
+| `tts.session()` with `send()`, `flush()`, `finish()` | `voice.speak(chunks)` with an async iterable |
+| `await tts.connect()`, `await client.connect()` | `await voice.warm_up()` |
+| `tts.generate(text, speed=0.9)` | `voice.with_options(speed=0.9).speak(text)` |
+| `await stt.transcribe(path)` | `await transcriber.listen(path)` |
+| `await stt.transcribe(data, filename="a.mp3")` | `await transcriber.listen(Audio(data, AudioFormat(Encoding.MP3)))` |
+| `client.stt(sample_rate=16_000).listen(chunks)` | `transcriber.listen(LiveAudio(chunks, sample_rate=16_000))` |
+| `Client(sdk_client=sdk)`, ElevenLabs `Client(http_client=http)` | `Voice(..., sdk=sdk)`, `Voice(..., http=http)` |
+| `TextToSpeechError`, `SpeechToTextError` | `ProviderError` |
 
-- `cartesia.Client` rejects `timeout=` as an unknown option. Only the keyword and the
-  option field changed; the value is still in seconds.
-- The port `vocalbin.openai.realtime.ports.Provider` keeps its name. Only the built-in
-  implementation was renamed.
-- `deepgram.FlushMode` is a `StrEnum` instead of a `Literal` alias. The old strings are
-  still accepted at run time, but type checkers reject them.
-- The `type` of `vocalbin.events` and `vocalbin.deepgram.events` is a member of the new
-  `vocalbin.events.EventType`, and the `type` of `SemanticVadConfig` and
-  `ServerVadConfig` is a member of the new
-  `vocalbin.openai.realtime.TurnDetectionType`. Both are `StrEnum`s with the old
-  values: comparing with the string and JSON output are unchanged, while
-  `model_dump()` returns the member. Replace annotations such as
-  `Literal["turn.end"]` with `Literal[EventType.TURN_END]`.
-- JSON fields are typed with `pydantic.JsonValue` instead of `Any`: `Transcript.raw`,
-  `realtime.events.TranscriptCompleted.usage`, and the OpenAI options
-  `chunking_strategy` and `extra_body`. Their contents are unchanged. Narrow a value
-  before you use it, for example with `isinstance(raw["text"], str)`, and annotate
-  dictionaries you pass as `dict[str, JsonValue]`. Values that JSON cannot represent,
-  such as tuples, now raise a `ValidationError`.
-- `cartesia.TextToSpeechConfig.request_params()` and
-  `piper.TextToSpeechConfig.synthesis_params()` return a `TypedDict` instead of
-  `dict[str, Any]`. The keys and values are unchanged.
-- List options of the speech-to-text configurations are tuples, so a validated
-  configuration can no longer be changed in place: `keyterms` in
-  `cartesia.SpeechToTextConfig`, `deepgram.SpeechToTextConfig` and
-  `deepgram.StreamingSpeechToTextConfig`, `language_hints` in the latter, and
-  `timestamp_granularities` and `include` in `openai.SpeechToTextConfig`.
-  `client.stt(keyterms=[...])`, `with_options()` and calls still take lists, and now
-  any other sequence. A configuration class you construct yourself accepts a list at
-  run time, but type checkers expect a tuple. `handle.options.keyterms` returns a
-  tuple, which does not equal a list. Requests to the providers are unchanged.
-- `logprobs` of `realtime.events.TranscriptDelta` and `TranscriptCompleted` and
-  `bytes` of `realtime.events.Logprob` are tuples instead of lists. Iterating,
-  indexing and JSON output are unchanged. Replace comparisons with a list, and copy
-  with `list(event.logprobs)` before you change the values.
+- Options are set on the object, not per call. `with_options()` shares the connection.
+- A voice and a transcriber each open their own connection. Pass the same `sdk=` to share
+  one.
+- The audio options `response_format`, `output_format`, `encoding`, `container`,
+  `sample_rate` and `bit_rate` of the voices are one `format=AudioFormat(...)`.
+- `voice` replaces Cartesia's and ElevenLabs' `voice_id` and Deepgram's `model`, and is
+  the first argument. `keyterms` replaces OpenAI's `keywords`; `language` also takes
+  several languages and replaces `languages` and `language_hints`.
+- Thresholds for the end of a turn moved into `turn_detection=TurnDetection(...)` for
+  Cartesia and Deepgram. OpenAI's `SemanticVadConfig` and `ServerVadConfig` are now
+  `openai.SemanticVad` and `openai.ServerVad`.
+- `cartesia.Voice`, the list of voice names, is now `cartesia.VoiceId`. The enums for
+  models, voices and formats of the other providers are gone; pass the plain strings,
+  which editors complete.
+- Deepgram's `flush_on` and `FlushMode` are removed. Deepgram starts speaking on its
+  own, and vocalbin flushes at the end of the text.
+- OpenAI transcribes with `gpt-transcribe` by default, for recordings and live audio.
+- The ports are `Voice` and `Transcriber[Recording]` or `Transcriber[LiveAudio]`. They
+  replace `TextToSpeech`, `IncrementalTextToSpeech`, `SpeechToText`,
+  `StreamingSpeechToText`, `Connectable` and the ports of `vocalbin.openai.realtime`.
+- `vocalbin.openai.realtime` is removed. `Transcriber.listen()` returns the shared
+  events, and `turns.end_turn()` replaces `flush()`.
+- `Transcript.raw` is typed with `pydantic.JsonValue`. Narrow a value before you use it,
+  for example with `isinstance(raw["text"], str)`.
+- The `type` of an event is a member of the new `vocalbin.events.EventType`, a `StrEnum`
+  with the old values.
 
 ### Added
 
-- `vocalbin.openai.realtime` exports `PCM_SAMPLE_RATE`.
-- `vocalbin.openai.realtime.TranscriptionFailedError` with a `code` is raised when
-  OpenAI cannot transcribe a committed turn. It is a `RuntimeError`, which was raised
-  before.
+- `Speech` and `Transcription` can be awaited for the complete result or iterated as it
+  arrives. Awaiting live audio returns the first finished turn.
+- `audio.save(path)` writes a file and adds the header that a `.wav` file needs.
+- Voices of every provider accept text chunks. ElevenLabs and Piper collect them first.
+- OpenAI accepts `gpt-transcribe` for recordings, with several languages and `keyterms`.
+- Deepgram and Cartesia choose the transport themselves, so every format works with every
+  call.
+- Deepgram chooses the model for live audio from `language`.
 
 ### Changed
 
-- Warnings from Deepgram Flux text to speech are logged by
-  `vocalbin.deepgram.tts.connection` instead of `vocalbin.deepgram.tts.client`.
-- Development checks use Smelt 0.33.0 and its House Policy. Every Markdown page in
-  `README.md`, `CONTRIBUTING.md`, `vision.md` and `docs/` has a word budget, and
-  no paragraph exceeds 75 words. Module filenames have at most two parts, and
-  sibling modules imported together do not share a prefix. The checks also cover
-  duplicate `StrEnum`s, mutually exclusive flags, repeated `Annotated` parameters,
-  mutable fields on frozen models and discriminator names.
-- The clients of OpenAI, ElevenLabs, Deepgram and Cartesia keep idle HTTP connections
+- `vocalbin[realtime]` contains everything for live audio with OpenAI, including
+  resampling.
+- The connections to OpenAI, ElevenLabs, Deepgram and Cartesia keep idle HTTP connections
   for 120 seconds instead of 5, so a turn after a pause skips the handshake. SDK and
   HTTP clients you inject keep their own limits.
+- Development checks use Smelt 0.33.0 and its House Policy.
+
+### Deprecated by OpenAI
+
+- OpenAI shuts down the `gpt-4o` transcription models and `whisper-1` on 2027-02-26. The
+  new default `gpt-transcribe` is not affected.
 
 ### Fixed
 
 - Refused connections, rejected WebSocket handshakes, dropped connections and failed
-  transcriptions raise `TextToSpeechError` or `SpeechToTextError` for every provider.
-  Before, some of them surfaced as `OSError`, `RuntimeError` or exceptions of
-  `websockets` and `httpx2`; the original stays available as `__cause__`. The realtime
-  `Transcriber` and `Translator` still raise the original exceptions.
-- Cartesia and Deepgram `listen()` skip event types they do not know and log them at
+  transcriptions raise `ProviderError` for every provider. Before, some of them surfaced
+  as `OSError`, `RuntimeError` or exceptions of `websockets` and `httpx2`; the original
+  stays available as `__cause__`.
+- Errors of your own text or audio source are no longer reported as provider failures.
+- Cartesia and Deepgram skip live event types they do not know and log them at
   debug level. Before, a new provider event ended the conversation with a `ValueError`.
-- Deepgram text to speech opens sockets of parallel streams at the same time. Before,
+- Deepgram opens the sockets of parallel speeches at the same time. Before,
   each stream waited for the handshakes of the streams ahead of it.
 
 ## [0.11.0] - 2026-12-08

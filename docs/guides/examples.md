@@ -5,14 +5,14 @@ order within a stage:
 
 1. **[Getting started](#getting-started)**: speak, transcribe, set options and
    stream.
-2. **[Applications](#applications)**: ports, incremental text, interruption and
+2. **[Applications](#applications)**: ports, text chunks, interruption and
    live turns.
 3. **[Providers](#providers)**: every capability of one provider.
 
 Run an example from the checkout with the locked uv environment:
 
 ```bash
-uv run python -m examples.getting_started.01_speak
+uv run --extra deepgram python -m examples.getting_started.01_speak
 ```
 
 The examples call the real providers, which is billable. They load a local `.env`
@@ -28,33 +28,38 @@ for credentials and write audio to `examples/output/` (git-ignored).
 
 ## Getting started
 
-These use OpenAI and need no extra.
+These use Deepgram for both directions.
 
 | # | Example | Shows |
 | --- | --- | --- |
-| 01 | [Speak](../../examples/getting_started/01_speak.py) | A client, a handle and a call |
+| 01 | [Speak](../../examples/getting_started/01_speak.py) | A voice, a text and a file |
 | 02 | [Round trip](../../examples/getting_started/02_round_trip.py) | Transcribing generated speech; fails if the phrase is lost |
-| 03 | [Options](../../examples/getting_started/03_options.py) | Overrides, derived handles and early validation |
+| 03 | [Options](../../examples/getting_started/03_options.py) | Options, variants and early validation |
 | 04 | [Stream](../../examples/getting_started/04_stream.py) | Audio chunks and their format |
 
 ## Applications
 
 | # | Example | Extras | Shows |
 | --- | --- | --- | --- |
-| 01 | [Provider independent](../../examples/applications/01_provider_independent.py) | `deepgram` | Mixing two providers behind ports |
+| 01 | [Provider independent](../../examples/applications/01_provider_independent.py) | `deepgram` | One voice, two transcribers behind ports |
 | 02 | [Text chunks](../../examples/applications/02_text_chunks.py) | `deepgram` | Speaking while a simulated LLM writes, on a warm connection |
-| 03 | [Session](../../examples/applications/03_session.py) | `deepgram` | Sending text and flushing while audio arrives |
-| 04 | [Interrupt](../../examples/applications/04_interrupt.py) | | Cancelling playback from another task |
-| 05 | [Live turns](../../examples/applications/05_live_turns.py) | `deepgram` | Aura 2 speech feeding Flux turn detection |
-| 06 | [Voice turn](#voice-turn) | `cartesia`, `audio` | Microphone, live turn, simulated LLM and speaker |
+| 03 | [Interrupt](../../examples/applications/03_interrupt.py) | `deepgram` | Cancelling playback from another task |
+| 04 | [Live turns](../../examples/applications/04_live_turns.py) | `deepgram` | Aura 2 speech feeding Flux turn detection |
+| 05 | [Voice turn](#voice-turn) | `cartesia` | Microphone, one live turn, simulated LLM and speaker |
 
 ### Voice turn
 
-`uv run --extra cartesia --extra audio python -m examples.applications.06_voice_turn`
-records one English turn from the microphone, sends it through Ink 2, simulates a
-streaming LLM response and plays the Sonic 3.5 answer as it arrives. Timestamped
-logs show the latency of each stage. See
+```bash
+uv run --extra cartesia --with sounddevice python -m examples.applications.05_voice_turn
+```
+
+[This example](../../examples/applications/05_voice_turn.py) listens to one English
+sentence, simulates a streaming LLM and plays the answer as it arrives. See
 [live conversations](conversations.md) for the full loop with interruption.
+
+vocalbin contains no microphone and no player.
+[`examples/microphone.py`](../../examples/microphone.py) is a complete microphone
+built on `sounddevice` that you can copy into your application.
 
 ## Providers
 
@@ -66,24 +71,23 @@ uv run --extra deepgram python examples/deepgram/text_to_speech.py
 
 | Provider | Example | Shows |
 | --- | --- | --- |
-| OpenAI | [Text to speech](../../examples/openai/text_to_speech.py) | Every model, voice and format |
 | OpenAI | [Speech to text](../../examples/openai/speech_to_text.py) | Every model and response format |
-| OpenAI | [Realtime](#openai-realtime) | Live transcription and translation |
-| Cartesia | [Text to speech](../../examples/cartesia/text_to_speech.py) | Request-response, streaming and session calls |
+| OpenAI | [Live audio](#openai-live-audio) | Transcribing the microphone |
+| Cartesia | [Text to speech](../../examples/cartesia/text_to_speech.py) | Formats, tuning and text chunks |
 | Cartesia | [Speech to text](../../examples/cartesia/speech_to_text.py) | Sonic 3.5 speech feeding Ink 2 |
-| Deepgram | [Text to speech](../../examples/deepgram/text_to_speech.py) | REST and WebSocket calls |
+| Deepgram | [Text to speech](../../examples/deepgram/text_to_speech.py) | Formats, a warm socket and text chunks |
 | Deepgram | [Speech to text](../../examples/deepgram/speech_to_text.py) | Transcribing a recording with Nova 3 |
 | ElevenLabs | [Round trip](../../examples/elevenlabs/round_trip.py) | Speaking and transcribing |
 | Piper | [Text to speech](../../examples/piper/text_to_speech.py) | Local synthesis |
 
-### OpenAI realtime
+### OpenAI live audio
 
-These read the microphone and render partial results in the terminal:
+The first example prints one spoken turn, the second follows a conversation in the
+terminal:
 
 ```bash
-uv run --extra audio python -m examples.openai.realtime.transcription
-uv run --extra audio python -m examples.openai.realtime.semantic_vad
-uv run --extra audio python -m examples.openai.realtime.translation
+uv run --extra realtime --with sounddevice python -m examples.openai.realtime.transcription
+uv run --extra realtime --with sounddevice python -m examples.openai.realtime.semantic_vad
 ```
 
-See [the realtime guide](realtime.md).
+See [OpenAI](../providers/openai.md#live-audio).

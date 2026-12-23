@@ -39,12 +39,16 @@ when a provider changes.
   application's decision.
 - Cancelling an `asyncio.to_thread()` call does not stop the thread. A file that
   opens after the cancellation still has to be closed.
-- `Stream.cancel()` interrupts the waiting consumer as `asyncio.timeout()` does. A
+- Cancelling a speech or transcription interrupts the waiting consumer as `asyncio.timeout()` does. A
   cancellation requested by anyone else still propagates.
 - HTTPX closes idle connections after 5 seconds, which is shorter than most pauses in
-  a conversation. The clients raise the limit to `KEEPALIVE_SECONDS`.
+  a conversation. Each connection raises the limit to `KEEPALIVE_SECONDS`.
 - `OSError` is translated only while connecting, because later it can come from the
   caller's own audio or text source.
+- `with_options()` copies the object and borrows its connection. Only the original
+  closes it, so that a short-lived variant never cuts off others.
+- Awaiting live audio returns after the first `TurnEnd` and closes the connection. The
+  empty transcript stands for audio that ended without speech.
 - `AudioFormat.sample_rate` is `None` when a provider does not document the rate of
   a compressed codec.
 
@@ -58,26 +62,26 @@ when a provider changes.
 
 ### OpenAI realtime
 
-- Transcription and translation share one WebSocket protocol but name their messages
-  differently and end on different events. `RealtimeSessionSpec` holds those
-  differences as data. Sessions also emit lifecycle events that vocalbin drops.
-- A translation session closes once, so `session.closed` always ends the stream. A
-  transcription session also waits until every committed item is transcribed.
+- The SDK opens the socket, so its key, headers and base URL apply to live audio too.
+  It does not wrap handshake and connection errors of `websockets`.
+- A session does not end on its own. It is over once the input is cleared and every
+  committed item is transcribed.
 - `input_audio_buffer.cleared` is the barrier after the final commit. Transcriptions
   of committed items can complete out of order around it.
 - Server-side turn detection can commit the buffer before the final manual commit
   arrives. The service then reports an empty commit, which is not a failure. The
   final commit carries an event ID so that only this error is ignored.
-- Manual commits during turn detection can assign a different item ID. The first
-  committed item decides which turn a `single_turn` session follows.
-- A sender failure closes the socket, which wakes the receiver so that it can raise
-  the error.
+- Manual commits during turn detection can assign a different item ID. The next
+  committed item takes over the turn whose start was reported.
+- A commit without a preceding `speech_started` contains only silence when turn
+  detection is on, so its transcript is not a turn.
 - SoXR's `LQ` filter is bandlimited and keeps little audio buffered, which suits live
   input better than the higher qualities.
 
 ### Cartesia
 
 - The SDK does not wrap handshake and connection errors of `websockets`.
+- MP3 and WAV are not available over the WebSocket. They use HTTP.
 - The SDK routes messages to one queue per context. Closing the socket only stops its
   listener, so the receive iterator never ends. The stream also watches
   `wait_closed()`.
@@ -86,7 +90,16 @@ when a provider changes.
 
 ### Deepgram
 
-- The SDK has no `close()`. The client owns the HTTP transport to close it.
+- The SDK has no `close()`. The connection owns the HTTP transport to close it.
+- A complete text without a warm socket goes over HTTP, which saves the handshake and
+  the flush. Text chunks and warm voices use the WebSocket.
+- Aura and Flux start speaking on their own, so vocalbin flushes once, at the end of
+  the text. Flushing Aura after each sentence was
+  [measured](../guides/latency.md#when-deepgram-speaks) and gained nothing.
+- Deepgram allows 20 Aura flushes per 60 seconds. The next one waits.
+- Compressed formats and containers are not available over the WebSocket.
+- Flux sends no `EndOfTurn` when the audio stops right after the last word. vocalbin
+  ends such a turn with its latest transcript, as OpenAI and Cartesia do.
 - A failed handshake reports the request headers, including the API key. The chained
   SDK error is stripped of it before it can reach a traceback.
 - Message types that the SDK does not know arrive as plain dictionaries.
@@ -104,11 +117,15 @@ when a provider changes.
 - MP3 and AAC are always 22,050 Hz and Opus is 48,000 Hz. Deepgram rejects a sample
   rate for them.
 
+### ElevenLabs
+
+- The `/stream` endpoint has no WAV output, so WAV files come from the plain endpoint.
+
 ### Piper
 
-- A stream announces its format before the model is loaded. The sample rate comes from
+- A speech announces its format before the model is loaded. The sample rate comes from
   the JSON description beside the model.
-- Closing a stream shuts the buffer down before it joins the producer thread, because
+- Closing a speech shuts the buffer down before it joins the producer thread, because
   the producer may be blocked on a full buffer.
 
 ## Maintain the docs
