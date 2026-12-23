@@ -2,12 +2,14 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-23
+
 This release redesigns the public API around two objects: a `Voice` that speaks and a
 `Transcriber` that listens. Every call has to be updated. Read these five changes first,
 because old code can keep running with a different result or has no direct successor:
 
-1. **OpenAI text to speech is removed.** OpenAI shuts down all of its models on
-   2027-01-06. Switch to a voice of another provider.
+1. **OpenAI text to speech is removed.** OpenAI [retires](https://developers.openai.com/api/docs/deprecations)
+   `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` on 2027-01-06. Switch to another provider's voice.
 2. **Audio is raw 16-bit PCM at 24 kHz by default**, instead of MP3 (ElevenLabs) or WAV
    (Deepgram `generate()`). Writing `audio.data` to
    `hello.mp3` now produces a broken file. Use `audio.save("hello.wav")` or request
@@ -290,7 +292,8 @@ It is a breaking change; the table below maps the old calls to the new ones.
 
 [Changes since v0.7.0](https://github.com/mathisarends/vocalbin/compare/v0.7.0...v0.8.0).
 
-[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/mathisarends/vocalbin/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.12.0
 [0.11.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.11.0
 [0.10.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mathisarends/vocalbin/releases/tag/v0.9.0
