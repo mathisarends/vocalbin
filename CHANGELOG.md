@@ -84,7 +84,7 @@ because old code can keep running with a different result or has no direct succe
 - The connections to OpenAI, ElevenLabs, Deepgram and Cartesia keep idle HTTP connections
   for 120 seconds instead of 5, so a turn after a pause skips the handshake. SDK and
   HTTP clients you inject keep their own limits.
-- Development checks use Smelt 0.33.0 and its House Policy.
+- Development checks use Smelt 0.34.0 and its House Policy.
 
 ### Deprecated by OpenAI
 
