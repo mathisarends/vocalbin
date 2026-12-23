@@ -98,6 +98,8 @@ because old code can keep running with a different result or has no direct succe
   as `OSError`, `RuntimeError` or exceptions of `websockets` and `httpx2`; the original
   stays available as `__cause__`.
 - Errors of your own text or audio source are no longer reported as provider failures.
+- An error that your text or audio source raises while a stream is being stopped is
+  logged. Before, it disappeared without a trace.
 - Cartesia and Deepgram skip live event types they do not know and log them at
   debug level. Before, a new provider event ended the conversation with a `ValueError`.
 - Deepgram opens the sockets of parallel speeches at the same time. Before,
