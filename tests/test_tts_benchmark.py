@@ -12,6 +12,7 @@ from vocalbin import (
     Voice,
     cartesia,
     deepgram,
+    piper,
 )
 
 FORMAT = AudioFormat(Encoding.PCM_S16LE, 24000)
@@ -150,14 +151,15 @@ def test_benchmark_summary_uses_median_and_nearest_rank_p95() -> None:
         pytest.param(["--warmup", "0"], id="no-warmup"),
         pytest.param(["--timeout-seconds", "nan"], id="nan-timeout"),
         pytest.param(["--text", " "], id="blank-text"),
+        pytest.param(["--text-chunks", "Hello"], id="chunks-for-a-text-provider"),
         pytest.param(["--first-text-delay-ms", "1"], id="delay-without-chunks"),
         pytest.param(["--buffer-delay-ms", "5001"], id="too-long-buffer-delay"),
-        pytest.param(["--model", "a"], id="deepgram-model"),
+        pytest.param(["--provider", "deepgram", "--model", "a"], id="deepgram-model"),
     ],
 )
 def test_benchmark_rejects_invalid_options(extra: list[str]) -> None:
     with pytest.raises(SystemExit):
-        bench.parse_options(["--provider", "deepgram", *extra])
+        bench.parse_options(["--provider", "piper", *extra])
 
 
 def test_benchmark_parses_incremental_text_without_loading_credentials() -> None:
@@ -192,6 +194,11 @@ def test_benchmark_parses_incremental_text_without_loading_credentials() -> None
             bench.Options("deepgram", voice="aura-2-luna-en"),
             deepgram.VoiceConfig(voice="aura-2-luna-en"),
             id="deepgram",
+        ),
+        pytest.param(
+            bench.Options("piper", model_path="voice.onnx"),
+            piper.VoiceConfig(),
+            id="piper",
         ),
     ],
 )

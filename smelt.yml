@@ -14,8 +14,6 @@ project:
 architecture:
   import_graph:
     transitive: true
-    # Handles refer back to their owning client only in type annotations.
-    type_checking_cycles: ignore
   layers:
     core:
       modules: [vocalbin]
@@ -75,20 +73,16 @@ architecture:
     - match: vocalbin
       required: [ports]
       min_importers_to_export: 2
-    - match: vocalbin.elevenlabs
-      required: [client, credentials]
-      min_importers_to_export: 2
-      min_imports_to_bundle: 2
     - match: vocalbin.openai
       required: [transcriber, connection, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
-    - match: [vocalbin.cartesia, vocalbin.deepgram]
+    - match: [vocalbin.cartesia, vocalbin.deepgram, vocalbin.elevenlabs]
       required: [voice, transcriber, connection, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
     - match: vocalbin.piper
-      required: [client, config]
+      required: [voice, config]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
 
@@ -133,7 +127,7 @@ ignore:
       - vocalbin.cartesia.speech
       - vocalbin.deepgram.live
       - vocalbin.deepgram.recording
-      - vocalbin.piper.tts.models
+      - vocalbin.piper.voice
     reason: >-
       These TypedDicts are unpacked with ** into SDK calls, which a Pydantic model
       does not support.

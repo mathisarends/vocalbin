@@ -19,11 +19,11 @@ from vocalbin import (
     Encoding,
     LiveAudio,
     ProviderError,
-    Stream,
     cartesia,
     deepgram,
     openai,
 )
+from vocalbin.streams import Stream
 
 cartesia_sdk = pytest.importorskip("cartesia")
 deepgram_sdk = pytest.importorskip("deepgram")

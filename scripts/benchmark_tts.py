@@ -31,6 +31,7 @@ class Options:
     chunk_delay_ms: int = 0
     model: str | None = None
     voice: str | None = None
+    model_path: str | None = None
     buffer_delay_ms: int = 0
     timeout_seconds: float = 30
     pause_ms: int | None = None
@@ -54,9 +55,13 @@ def create_voice(options: Options) -> Voice:
             model=options.model or "sonic-3.5",
             max_buffer_delay_ms=options.buffer_delay_ms,
         )
-    from vocalbin import deepgram
+    if options.provider == "deepgram":
+        from vocalbin import deepgram
 
-    return deepgram.Voice(options.voice or "aura-2-thalia-en")
+        return deepgram.Voice(options.voice or "aura-2-thalia-en")
+    from vocalbin import piper
+
+    return piper.Voice(options.model_path)
 
 
 async def measure(voice: Voice, options: Options) -> Sample:
@@ -234,12 +239,7 @@ def parse_options(argv: list[str] | None = None) -> Options:
         )
     )
     parser.add_argument(
-        "--provider",
-        required=True,
-        choices=(
-            "cartesia",
-            "deepgram",
-        ),
+        "--provider", required=True, choices=("cartesia", "deepgram", "piper")
     )
     parser.add_argument("--mode", choices=("cold", "warm", "both"), default="both")
     parser.add_argument("--runs", type=positive_int, default=10)
@@ -252,6 +252,7 @@ def parse_options(argv: list[str] | None = None) -> Options:
     parser.add_argument("--pause-ms", type=nonnegative_int, default=None)
     parser.add_argument("--model")
     parser.add_argument("--voice")
+    parser.add_argument("--model-path")
     parser.add_argument("--buffer-delay-ms", type=nonnegative_int, default=0)
     parser.add_argument("--timeout-seconds", type=positive_float, default=30)
     args = parser.parse_args(argv)
@@ -261,10 +262,16 @@ def parse_options(argv: list[str] | None = None) -> Options:
         parser.error("text and text chunks must not be blank")
     if args.provider == "cartesia" and not args.voice:
         parser.error("--voice is required for Cartesia")
+    if chunks and args.provider not in ("cartesia", "deepgram"):
+        parser.error("--text-chunks requires Cartesia or Deepgram")
     if (args.first_text_delay_ms or args.chunk_delay_ms) and not chunks:
         parser.error("text delays require --text-chunks")
+    if args.provider == "piper" and args.model:
+        parser.error("use --model-path for Piper")
     if args.provider == "deepgram" and args.model:
         parser.error("use --voice for Deepgram; a voice includes its model")
+    if args.provider != "piper" and args.model_path:
+        parser.error("--model-path requires Piper")
     if args.buffer_delay_ms > 5000:
         parser.error("--buffer-delay-ms must be between 0 and 5000")
     values = vars(args)

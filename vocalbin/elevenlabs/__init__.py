@@ -1,25 +1,17 @@
-from vocalbin.elevenlabs.client import Client
 from vocalbin.elevenlabs.credentials import Credentials
-from vocalbin.elevenlabs.stt import (
-    SpeechToText,
-    SpeechToTextConfig,
-    SpeechToTextOptions,
+from vocalbin.elevenlabs.transcriber import (
+    Transcriber,
+    TranscriberConfig,
+    TranscriberOptions,
 )
-from vocalbin.elevenlabs.tts import (
-    OutputFormat,
-    TextToSpeech,
-    TextToSpeechConfig,
-    TextToSpeechOptions,
-)
+from vocalbin.elevenlabs.voice import Voice, VoiceConfig, VoiceOptions
 
 __all__ = [
-    "Client",
     "Credentials",
-    "OutputFormat",
-    "SpeechToText",
-    "SpeechToTextConfig",
-    "SpeechToTextOptions",
-    "TextToSpeech",
-    "TextToSpeechConfig",
-    "TextToSpeechOptions",
+    "Transcriber",
+    "TranscriberConfig",
+    "TranscriberOptions",
+    "Voice",
+    "VoiceConfig",
+    "VoiceOptions",
 ]

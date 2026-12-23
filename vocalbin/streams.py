@@ -1,26 +1,17 @@
 import asyncio
 from collections.abc import (
     AsyncGenerator,
-    AsyncIterator,
     Awaitable,
     Callable,
     Generator,
 )
 from contextlib import suppress
-from enum import Enum
 from types import TracebackType
 from typing import Any, Self
 
 from vocalbin.audio import Audio, AudioFormat
 from vocalbin.events import Event, TurnEnd
 from vocalbin.transcript import Transcript
-
-
-class Flush(Enum):
-    NOW = "now"
-
-
-FLUSH = Flush.NOW
 
 
 class Stream[T]:
@@ -162,82 +153,6 @@ class RecordingTranscription[TranscriptT: Transcript](Transcription):
         if self._transcript is None:
             raise RuntimeError("The transcription was cancelled before it finished.")
         return self._transcript
-
-
-class SpeechStream(Speech):
-    async def read(self) -> Audio:
-        return await self
-
-
-class SpeechSession(SpeechStream):
-    def __init__(
-        self,
-        synthesize: Callable[[AsyncIterator[str | Flush]], AsyncGenerator[bytes]],
-        format: AudioFormat,
-    ) -> None:
-        self._input: asyncio.Queue[str | Flush | None] = asyncio.Queue()
-        self._finished = False
-        self._ahead: asyncio.Future[bytes] | None = None
-        super().__init__(synthesize(self._drain_input()), format)
-
-    async def _drain_input(self) -> AsyncIterator[str | Flush]:
-        while (item := await self._input.get()) is not None:
-            yield item
-
-    async def send(self, text: str) -> None:
-        self._put(text)
-
-    async def flush(self) -> None:
-        self._put(FLUSH)
-
-    async def finish(self) -> None:
-        if not self._finished:
-            self._finished = True
-            self._input.put_nowait(None)
-
-    def _put(self, item: str | Flush) -> None:
-        if self._finished or self._cancelled:
-            raise RuntimeError("The session no longer accepts text.")
-        self._input.put_nowait(item)
-
-    def _read_ahead(self) -> asyncio.Future[bytes]:
-        if self._ahead is None:
-            self._started = True
-            self._ahead = asyncio.ensure_future(anext(self._source))
-        return self._ahead
-
-    async def __aenter__(self) -> Self:
-        if not self._cancelled:
-            self._read_ahead()
-        return self
-
-    async def __anext__(self) -> bytes:
-        if self._cancelled:
-            await self.aclose()
-            raise StopAsyncIteration
-        try:
-            chunk = await self._read_ahead()
-        except asyncio.CancelledError:
-            task = asyncio.current_task()
-            if self._cancelled and (task is None or not task.cancelling()):
-                raise StopAsyncIteration from None
-            raise
-        if self._cancelled:
-            raise StopAsyncIteration
-        self._ahead = None
-        self._read_ahead()
-        return chunk
-
-    def _interrupt(self) -> None:
-        if self._ahead is not None:
-            self._ahead.cancel()
-
-    async def _close_source(self) -> None:
-        ahead = self._ahead
-        if ahead is not None:
-            await asyncio.wait({ahead})
-            _mark_failure_retrieved(ahead)
-        await super()._close_source()
 
 
 def _mark_failure_retrieved(future: asyncio.Future[Any]) -> None:

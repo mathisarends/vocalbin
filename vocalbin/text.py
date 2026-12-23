@@ -3,12 +3,6 @@ from collections.abc import AsyncGenerator, AsyncIterable
 from vocalbin.tasks import reading
 
 
-def validate_text(text: str) -> str:
-    if not text.strip():
-        raise ValueError("text must not be blank")
-    return text
-
-
 async def collect_text(
     text: str | AsyncIterable[str], *, max_length: int | None = None
 ) -> str:

@@ -8,13 +8,13 @@ from vocalbin.errors import ProviderError
 
 
 @contextmanager
-def translate_errors(error_type: type[ProviderError]) -> Iterator[None]:
+def translate_errors() -> Iterator[None]:
     try:
         yield
     except httpx2.HTTPStatusError as exc:
         response = exc.response
         message, error_code = _describe(response)
-        raise error_type(
+        raise ProviderError(
             message,
             provider="elevenlabs",
             error_code=error_code,
@@ -22,7 +22,9 @@ def translate_errors(error_type: type[ProviderError]) -> Iterator[None]:
             request_id=response.headers.get("request-id"),
         ) from exc
     except httpx2.HTTPError as exc:
-        raise error_type(str(exc) or type(exc).__name__, provider="elevenlabs") from exc
+        raise ProviderError(
+            str(exc) or type(exc).__name__, provider="elevenlabs"
+        ) from exc
 
 
 def _describe(response: httpx2.Response) -> tuple[str, str | None]:

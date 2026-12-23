@@ -1,26 +1,37 @@
 # ElevenLabs
 
-Included in the base installation. Reads `ELEVENLABS_API_KEY`. Choose a voice ID
-available to your ElevenLabs account.
+Included in the base installation. Reads `ELEVENLABS_API_KEY`.
 
 ```python
-from vocalbin.elevenlabs import Client
+from vocalbin import elevenlabs
 
 
 async def round_trip(voice_id: str) -> str:
-    async with Client() as client:
-        speech = await client.tts(voice_id=voice_id).generate("Hello from vocalbin")
-        transcript = await client.stt().transcribe(speech.data, filename="speech.mp3")
-    return transcript.text
+    async with (
+        elevenlabs.Voice(voice_id) as voice,
+        elevenlabs.Transcriber(language="en") as transcriber,
+    ):
+        audio = await voice.speak("Hello from vocalbin")
+        return (await transcriber.listen(audio)).text
 ```
 
-Audio defaults to MP3 at 44.1 kHz and 128 kbps; `OutputFormat` lists the
-common formats and any other ElevenLabs format string is forwarded as is, like
-future model IDs. `tts.stream(text)` yields audio as it arrives. Scribe v2
-accepts encoded audio as bytes or a path.
+## Voice
 
-## Models and formats
+Pass the ID of a voice that is available to your ElevenLabs account.
 
-Any text-to-speech model and output format of the account (default
-`eleven_multilingual_v2`, `mp3_44100_128`), and Scribe (`scribe_v2`) for
-transcription.
+| Option | Values |
+| --- | --- |
+| `model` | any model of the account; default `eleven_multilingual_v2` |
+| `format` | PCM (default), µ-law, A-law, WAV, MP3 or Opus |
+
+MP3 defaults to 44.1 kHz and Opus to 48 kHz, both at 128 kbit/s. Set `sample_rate` and
+`bit_rate` on the `AudioFormat` for others; ElevenLabs refuses combinations it does
+not offer or that your plan does not include.
+
+`speak()` collects text chunks and speaks once the text is complete.
+
+## Transcriber
+
+Scribe (`scribe_v2`) transcribes recordings, given as a `Path` or an `Audio`. The
+options are `model` and `language`, a code with two or three letters. ElevenLabs
+detects the language without it. Live audio is not supported.
