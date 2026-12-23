@@ -36,18 +36,20 @@ def test_credentials_require_cartesia_api_key(monkeypatch: pytest.MonkeyPatch) -
         cartesia.Credentials()
 
 
-async def test_client_uses_environment_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_api_key_comes_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
-    async with openai.Client() as client:
-        assert client.sdk.api_key == "environment-key"
+    async with openai.Transcriber() as transcriber:
+        assert transcriber.sdk.api_key == "environment-key"
 
 
 async def test_explicit_api_key_takes_precedence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
-    async with openai.Client(api_key="explicit-key") as client:
-        assert client.sdk.api_key == "explicit-key"
+    async with openai.Transcriber(api_key="explicit-key") as transcriber:
+        assert transcriber.sdk.api_key == "explicit-key"
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,4 @@
-from vocalbin.openai.realtime.models import PCM_SAMPLE_RATE
-
+SAMPLE_RATE = 24_000
 _LOW_LATENCY_QUALITY = "LQ"
 
 
@@ -10,14 +9,13 @@ class PcmResampler:
             import soxr
         except ImportError as exc:
             raise ImportError(
-                "PCM resampling requires the 'audio' extra: "
-                "pip install 'vocalbin[audio]'"
+                "Resampling live audio requires `vocalbin[realtime]`."
             ) from exc
 
         self._numpy = numpy
         self._stream = soxr.ResampleStream(
             sample_rate,
-            PCM_SAMPLE_RATE,
+            SAMPLE_RATE,
             1,
             dtype="int16",
             quality=_LOW_LATENCY_QUALITY,

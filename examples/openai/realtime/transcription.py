@@ -1,51 +1,24 @@
+r"""Transcribe one spoken turn. Run with:
+
+uv run --extra realtime --with sounddevice \
+    python -m examples.openai.realtime.transcription
+"""
+
 import asyncio
 
 from dotenv import load_dotenv
 
-from examples.openai.realtime.terminal import RealtimeTerminal
-from vocalbin.openai.realtime import SemanticVadConfig, Transcriber, events
+from examples.microphone import microphone
+from vocalbin.openai import Transcriber
 
 load_dotenv()
 
 
 async def main() -> None:
-    partial_transcript = ""
-
-    with RealtimeTerminal(
-        title="Live transcription · German",
-        fields=["transcript"],
-    ) as terminal:
-        transcriber = Transcriber(
-            model="gpt-4o-transcribe",
-            language="de",
-            turn_detection=SemanticVadConfig(eagerness="low"),
-        )
-        async with transcriber:
-            async for event in transcriber.stream():
-                match event:
-                    case events.SessionConnected():
-                        terminal.update(status="Ready")
-                    case events.SpeechStarted():
-                        terminal.update(status="Listening")
-                    case events.SpeechStopped():
-                        terminal.update(status="Finishing transcript")
-                    case events.TranscriptDelta(delta=delta):
-                        partial_transcript += delta
-                        terminal.update(
-                            status="Transcribing",
-                            transcript=partial_transcript,
-                        )
-                    case events.TranscriptCompleted(transcript=transcript):
-                        terminal.commit("transcript", transcript)
-                        terminal.update(status="Completed")
-                        return
-                    case events.Error(error=error):
-                        terminal.error(str(error))
-                        return
+    async with Transcriber(language="de") as transcriber:
+        print("Speak…")
+        print((await transcriber.listen(microphone())).text)
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    asyncio.run(main())

@@ -13,7 +13,17 @@ from openai import AsyncOpenAI
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosedError
 
-from vocalbin import LiveAudio, ProviderError, Stream, cartesia, deepgram, openai
+from vocalbin import (
+    Audio,
+    AudioFormat,
+    Encoding,
+    LiveAudio,
+    ProviderError,
+    Stream,
+    cartesia,
+    deepgram,
+    openai,
+)
 
 cartesia_sdk = pytest.importorskip("cartesia")
 deepgram_sdk = pytest.importorskip("deepgram")
@@ -22,8 +32,12 @@ type OpenStream = Callable[[str, AsyncIterator[bytes]], Stream[Any]]
 
 
 def openai_listen(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
-    provider = openai.realtime.OpenAIProvider("test", base_url=url)
-    return openai.StreamingSpeechToText(provider=provider).listen(audio)
+    sdk = AsyncOpenAI(api_key="test", base_url=url.replace("ws://", "http://"))
+    return openai.Transcriber(sdk=sdk).listen(LiveAudio(audio, sample_rate=16_000))
+
+
+async def spoken_text() -> AsyncIterator[str]:
+    yield "Moin"
 
 
 def cartesia_client(url: str) -> cartesia.Client:
@@ -37,10 +51,6 @@ def cartesia_listen(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
 
 def cartesia_speak(url: str, audio: AsyncIterator[bytes]) -> Stream[Any]:
     return cartesia_client(url).tts(voice_id="voice").stream("Moin")
-
-
-async def spoken_text() -> AsyncIterator[str]:
-    yield "Moin"
 
 
 def deepgram_connection(url: str) -> Any:
@@ -190,7 +200,6 @@ async def test_openai_failed_transcriptions_are_provider_errors() -> None:
 
     assert error.value.provider == "openai"
     assert error.value.error_code == "bad_audio"
-    assert isinstance(error.value.__cause__, openai.realtime.TranscriptionFailedError)
 
 
 async def test_openai_listen_explains_the_missing_websockets_extra(
@@ -203,18 +212,20 @@ async def test_openai_listen_explains_the_missing_websockets_extra(
         await drain(openai_listen("ws://127.0.0.1:1", live_audio()))
 
 
-async def test_openai_speech_interrupted_mid_body_is_a_provider_error() -> None:
+async def test_an_openai_answer_interrupted_mid_body_is_a_provider_error() -> None:
     class BrokenBody(httpx2.AsyncByteStream):
         async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield b"audio"
+            yield b"{"
             raise httpx2.RemoteProtocolError("peer closed connection")
+
+    recording = Audio(b"audio", AudioFormat(Encoding.MP3))
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, stream=BrokenBody())
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
-        sdk = AsyncOpenAI(api_key="test", http_client=http)
-        with pytest.raises(ProviderError, match="peer closed") as error:
-            await drain(openai.Client(sdk_client=sdk).tts().stream("Moin"))
+        sdk = AsyncOpenAI(api_key="test", http_client=http, max_retries=0)
+        with pytest.raises(ProviderError, match="Connection error") as error:
+            await openai.Transcriber(sdk=sdk).listen(recording)
 
     assert error.value.provider == "openai"
