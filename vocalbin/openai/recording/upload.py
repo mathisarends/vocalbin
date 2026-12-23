@@ -2,7 +2,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import BinaryIO, cast
 
 import httpx2
 from openai import AsyncOpenAI
@@ -13,18 +13,18 @@ from openai.types.audio import (
     TranscriptionVerbose,
 )
 
-from vocalbin.openai.stt.models import SpeechToTextFormat
+from vocalbin.openai.recording.models import RecordingConfig, ResponseFormat
 
 _TRANSCRIPTIONS_PATH = "/audio/transcriptions"
-type _TranscriptionResult = TranscriptionCreateResponse | str
+type TranscriptionResult = TranscriptionCreateResponse | str
 
-_RESPONSE_TYPES: dict[SpeechToTextFormat, type[_TranscriptionResult]] = {
-    SpeechToTextFormat.JSON: Transcription,
-    SpeechToTextFormat.VERBOSE_JSON: TranscriptionVerbose,
-    SpeechToTextFormat.DIARIZED_JSON: TranscriptionDiarized,
-    SpeechToTextFormat.SRT: str,
-    SpeechToTextFormat.TEXT: str,
-    SpeechToTextFormat.VTT: str,
+_RESPONSE_TYPES: dict[ResponseFormat, type[TranscriptionResult]] = {
+    "json": Transcription,
+    "verbose_json": TranscriptionVerbose,
+    "diarized_json": TranscriptionDiarized,
+    "srt": str,
+    "text": str,
+    "vtt": str,
 }
 
 
@@ -59,13 +59,9 @@ class _AsyncMultipart:
 
 
 async def transcribe_file(
-    client: AsyncOpenAI,
-    path: Path,
-    params: dict[str, Any],
-    *,
-    response_format: SpeechToTextFormat,
-    filename: str | None,
-) -> _TranscriptionResult:
+    client: AsyncOpenAI, path: Path, config: RecordingConfig
+) -> TranscriptionResult:
+    params = config.request_params()
     fields = {key: value for key, value in params.items() if key != "extra_body"}
     fields.update(params.get("extra_body", {}))
     form = defaultdict[str, list[str]](list)
@@ -84,11 +80,11 @@ async def transcribe_file(
             "POST",
             _TRANSCRIPTIONS_PATH,
             data=form,
-            files={"file": (filename if filename is not None else path.name, audio)},
+            files={"file": (path.name, audio)},
         )
         return await client.post(
             _TRANSCRIPTIONS_PATH,
-            cast_to=_RESPONSE_TYPES[response_format],
+            cast_to=_RESPONSE_TYPES[config.response_format],
             content=_AsyncMultipart(cast(httpx2.SyncByteStream, multipart.stream)),
             options={
                 "headers": {

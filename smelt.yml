@@ -20,18 +20,11 @@ architecture:
     core:
       modules: [vocalbin]
       third_party: {allow: [pydantic]}
-    openai_credentials:
-      modules: [vocalbin.openai.credentials]
-      third_party: {allow: [pydantic, pydantic_settings]}
-    realtime:
-      modules: [vocalbin.openai.realtime]
-      may_depend_on: [openai_credentials]
-      third_party: {allow: [numpy, pydantic, pydantic_settings, sounddevice, soxr, websockets]}
     openai:
       modules: [vocalbin.openai]
-      may_depend_on: [core, openai_credentials, realtime]
+      may_depend_on: [core]
       third_party:
-        allow: [httpx2, numpy, openai, pydantic, pydantic_settings, sounddevice, soxr, websockets]
+        allow: [httpx2, numpy, openai, pydantic, pydantic_settings, soxr, websockets]
     cartesia:
       modules: [vocalbin.cartesia]
       may_depend_on: [core]
@@ -56,11 +49,9 @@ architecture:
       - vocalbin.deepgram
       - vocalbin.elevenlabs
       - vocalbin.openai
-      - vocalbin.openai.realtime
       - vocalbin.piper
     extras:
-      realtime: {imports: [websockets]}
-      audio: {imports: [numpy, sounddevice, soxr]}
+      realtime: {imports: [numpy, soxr, websockets]}
       cartesia: {imports: [cartesia, httpx]}
       piper: {imports: [piper]}
       deepgram: {imports: [deepgram, httpx]}
@@ -71,10 +62,7 @@ architecture:
     piper: {only: [vocalbin.piper.**]}
     resampling:
       dependencies: [numpy, soxr]
-      only: [vocalbin.openai.realtime.resampling]
-    microphone:
-      dependencies: [sounddevice]
-      only: [vocalbin.openai.realtime.audio]
+      only: [vocalbin.openai.resampling]
     settings:
       dependencies: [pydantic_settings]
       only:
@@ -87,12 +75,12 @@ architecture:
     - match: vocalbin
       required: [ports]
       min_importers_to_export: 2
-    - match: [vocalbin.openai, vocalbin.cartesia, vocalbin.elevenlabs]
+    - match: [vocalbin.cartesia, vocalbin.elevenlabs]
       required: [client, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
-    - match: vocalbin.openai.realtime
-      required: [ports, models]
+    - match: vocalbin.openai
+      required: [transcriber, connection, credentials]
       min_importers_to_export: 2
       min_imports_to_bundle: 2
     - match: vocalbin.deepgram
@@ -160,6 +148,11 @@ ignore:
       The mappings are keyword arguments for SDK calls. speak.v1 and speak.v2 accept
       different keywords, and transcribe_file takes every option of the config.
   - rule: typing/untyped-dict-return
+    modules: [vocalbin.openai.live, vocalbin.openai.recording.models]
+    reason: >-
+      The mappings are JSON messages and SDK keyword arguments. The SDK's own types
+      reject the null values that turn a session default off.
+  - rule: typing/untyped-dict-return
     modules: [vocalbin.options]
     reason: >-
       Each provider's TranscriberOptions names the fields. The shared helper only
@@ -171,12 +164,12 @@ ignore:
     modules: [vocalbin.cartesia.generated.voices]
     reason: scripts/generate_voices.py writes the header that marks the file as generated.
   - rule: pydantic/mutable-field-in-frozen-model
-    modules: [vocalbin.openai.stt.models]
+    modules: [vocalbin.openai.recording.models]
     reason: >-
       chunking_strategy and extra_body are open JSON that the SDK takes as dict.
-      Handles copy them on the way in and out, so callers share no state.
+      The transcriber copies them on the way in and out, so callers share no state.
   - rule: pydantic/mutable-field-in-frozen-model
-    modules: [vocalbin.openai.realtime.events, vocalbin.transcript]
+    modules: [vocalbin.openai.events, vocalbin.transcript]
     reason: >-
       usage and raw are provider JSON, copied by validation for a single receiver,
       and json.dumps() rejects a read-only mapping.

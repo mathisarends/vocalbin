@@ -60,7 +60,6 @@ async def live_calls(transcriber: Transcriber[LiveAudio]) -> None:
 
 async def speech_calls(
     cartesia_tts: cartesia.TextToSpeech,
-    openai_tts: openai.TextToSpeech,
     piper_tts: piper.TextToSpeech,
     text: AsyncIterable[str],
 ) -> None:
@@ -76,61 +75,14 @@ async def speech_calls(
         await session.finish()
         async for chunk in session:
             assert_type(chunk, bytes)
-    assert_type(await openai_tts.generate("Hallo", instructions=None), Audio)
-    assert_type(openai_tts.with_options(speed=1.1), openai.TextToSpeech)
-    async with openai_tts.stream("Hallo", voice="cedar") as speech:
-        assert_type(speech, SpeechStream)
-        assert_type(speech.format, AudioFormat)
-        async for chunk in speech:
-            assert_type(chunk, bytes)
-        assert_type(await speech.read(), Audio)
     assert_type(await piper_tts.generate("Hallo", speaker_id=None), Audio)
     assert_type(piper_tts.stream("Hallo", max_buffer_chunks=4), SpeechStream)
-
-
-async def openai_client_calls(client: openai.Client) -> None:
-    assert_type(client.tts(voice="cedar", speed=1.1), openai.TextToSpeech)
-    stt = client.stt(language="de")
-    assert_type(stt, openai.SpeechToText)
-    assert_type(await stt.transcribe(b"audio", prompt="names"), Transcript)
-    closable: AsyncClosable = client
-    assert_type(closable, AsyncClosable)
 
 
 async def provider_neutral_calls(tts: TextToSpeech, stt: SpeechToText) -> None:
     assert_type(await tts.generate("Hallo"), Audio)
     assert_type(tts.stream("Hallo"), SpeechStream)
     assert_type(await stt.transcribe(b"audio"), Transcript)
-
-
-def openai_handles_are_ports(
-    tts: openai.TextToSpeech, stt: openai.SpeechToText
-) -> tuple[TextToSpeech, SpeechToText]:
-    return tts, stt
-
-
-def realtime_calls(provider: openai.realtime.OpenAIProvider) -> None:
-    transcriber = openai.realtime.Transcriber(
-        model="gpt-4o-transcribe",
-        turn_detection=openai.realtime.SemanticVadConfig(eagerness="low"),
-        provider=provider,
-    )
-    assert_type(
-        transcriber.stream(), AsyncIterator[openai.realtime.events.TranscriptionEvent]
-    )
-    assert_type(transcriber.options, openai.realtime.TranscriptionConfig)
-    translator = openai.realtime.Translator(target_language="en", provider=provider)
-    assert_type(
-        translator.stream(), AsyncIterator[openai.realtime.events.TranslationEvent]
-    )
-    assert_type(translator.options, openai.realtime.TranslationConfig)
-
-
-def openai_streaming_stt_calls(audio: AsyncIterable[bytes]) -> None:
-    stt = openai.StreamingSpeechToText(sample_rate=16_000, language="de")
-    assert_type(stt.listen(audio, prompt="Product names"), Stream[events.Event])
-    streaming: vocalbin.StreamingSpeechToText = stt
-    assert_type(streaming, vocalbin.StreamingSpeechToText)
 
 
 async def capability_calls(
@@ -178,12 +130,6 @@ def piper_client_calls(client: piper.Client) -> tuple[TextToSpeech, Connectable]
     return tts, client
 
 
-def microphone_calls() -> None:
-    microphone = openai.realtime.MicrophoneInput(chunk_duration_ms=40)
-    assert_type(microphone.chunk_size, int)
-    assert_type(microphone.chunk_duration_ms, float)
-
-
 async def preconnect(tts: Connectable) -> None:
     await tts.connect()
 
@@ -192,6 +138,19 @@ def cartesia_preconnect(
     tts: cartesia.TextToSpeech, client: cartesia.Client
 ) -> tuple[Connectable, Connectable]:
     return tts, client
+
+
+async def openai_calls(recording: Audio) -> None:
+    transcriber = openai.Transcriber(
+        language="de", turn_detection=openai.SemanticVad(eagerness="low")
+    )
+    assert_type(transcriber.with_options(prompt="Names"), openai.Transcriber)
+    turns = transcriber.listen(LiveAudio(silence(), sample_rate=16_000))
+    assert_type(turns, openai.LiveTranscription)
+    await turns.end_turn()
+    assert_type(transcriber.listen(recording), Transcription)
+    await recording_calls(transcriber)
+    await live_calls(transcriber)
 
 
 async def deepgram_calls(text: AsyncIterable[str]) -> None:

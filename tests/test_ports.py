@@ -3,8 +3,7 @@ from types import ModuleType
 
 import pytest
 
-from vocalbin import deepgram, ports
-from vocalbin.openai import realtime
+from vocalbin import deepgram, openai, ports
 
 
 @pytest.mark.parametrize(
@@ -30,33 +29,13 @@ def test_incremental_text_to_speech_extends_text_to_speech() -> None:
     assert issubclass(ports.IncrementalTextToSpeech, ports.TextToSpeech)
 
 
-def test_realtime_ports_are_abstract_and_openai_services_implement_them() -> None:
-    assert inspect.isabstract(realtime.ports.AudioInput)
-    assert inspect.isabstract(realtime.ports.Provider)
-    assert inspect.isabstract(realtime.ports.Transcription)
-    assert inspect.isabstract(realtime.ports.Translation)
-    assert issubclass(realtime.MicrophoneInput, realtime.ports.AudioInput)
-    assert issubclass(realtime.OpenAIProvider, realtime.ports.Provider)
-    assert issubclass(realtime.Transcriber, realtime.ports.Transcription)
-    assert issubclass(realtime.Translator, realtime.ports.Translation)
-
-    for port in (
-        realtime.ports.AudioInput,
-        realtime.ports.Provider,
-        realtime.ports.Transcription,
-        realtime.ports.Translation,
-    ):
-        with pytest.raises(TypeError):
-            port()
-
-
 @pytest.mark.parametrize("provider", [deepgram])
 def test_speaking_providers_implement_the_voice(provider: ModuleType) -> None:
     assert issubclass(provider.Voice, ports.Voice)
     assert not inspect.isabstract(provider.Voice)
 
 
-@pytest.mark.parametrize("provider", [deepgram])
+@pytest.mark.parametrize("provider", [deepgram, openai])
 def test_listening_providers_implement_the_transcriber(
     provider: ModuleType,
 ) -> None:
