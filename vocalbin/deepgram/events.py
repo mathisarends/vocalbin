@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from vocalbin import events
 
@@ -22,10 +22,10 @@ class StreamWarning(events.Event):
 
 class _TurnDetails(BaseModel):
     turn_index: int
-    words: list[Word] = Field(default_factory=list)
+    words: tuple[Word, ...] = ()
     end_of_turn_confidence: float
-    languages: list[str] | None = None
-    languages_hinted: list[str] | None = None
+    languages: tuple[str, ...] | None = None
+    languages_hinted: tuple[str, ...] | None = None
 
 
 class TurnStart(_TurnDetails, events.TurnStart):

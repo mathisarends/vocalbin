@@ -101,11 +101,11 @@ async def test_deepgram_sdk_carries_a_flux_conversation() -> None:
         request_id="id", code="SLOW", description="Audio is late"
     )
     assert isinstance(turn, deepgram.events.TurnEnd)
-    assert turn.words == [
-        deepgram.events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)
-    ]
-    assert turn.languages == ["de"]
-    assert turn.languages_hinted == ["de", "en"]
+    assert turn.words == (
+        deepgram.events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5),
+    )
+    assert turn.languages == ("de",)
+    assert turn.languages_hinted == ("de", "en")
 
 
 async def test_deepgram_sdk_reports_flux_failures_after_unknown_messages() -> None:

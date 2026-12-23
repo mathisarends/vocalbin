@@ -425,10 +425,10 @@ async def test_live_audio_yields_turn_events_with_deepgram_details() -> None:
         "Moin",
         2,
     )
-    assert final.words == [
-        deepgram.events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5)
-    ]
-    assert (final.languages, final.languages_hinted) == (["de"], ["de", "en"])
+    assert final.words == (
+        deepgram.events.Word(word="Moin", confidence=0.9, start=0.2, end=0.5),
+    )
+    assert (final.languages, final.languages_hinted) == (("de",), ("de", "en"))
     assert socket.audio == [b"one", b"two"]
     assert socket.is_finished and socket.closed
 

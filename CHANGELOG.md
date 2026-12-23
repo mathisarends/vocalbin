@@ -63,6 +63,8 @@ because old code can keep running with a different result or has no direct succe
   for example with `isinstance(raw["text"], str)`.
 - The `type` of an event is a member of the new `vocalbin.events.EventType`, a `StrEnum`
   with the old values.
+- `words`, `languages` and `languages_hinted` of Deepgram's turn events are tuples
+  instead of lists.
 
 ### Added
 
