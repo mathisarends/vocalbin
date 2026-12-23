@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
@@ -6,10 +7,12 @@ from collections.abc import (
     Callable,
     Coroutine,
 )
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from typing import Any
 
 from vocalbin.audio import LiveAudio
+
+logger = logging.getLogger(__name__)
 
 
 async def receive_while_sending[ItemT](
@@ -41,10 +44,16 @@ async def receive_while_sending[ItemT](
 
 
 async def stop_task(task: asyncio.Future[Any]) -> None:
-    if not task.done():
-        task.cancel()
-    with suppress(Exception, asyncio.CancelledError):
+    was_running = task.cancel()
+    try:
         await task
+    except (asyncio.CancelledError, StopAsyncIteration):
+        return
+    except Exception:
+        if was_running:
+            logger.exception("A background task failed while it was being stopped")
+        else:
+            logger.debug("A background task had already failed", exc_info=True)
 
 
 @asynccontextmanager

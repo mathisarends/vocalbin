@@ -63,6 +63,8 @@ because old code can keep running with a different result or has no direct succe
   for example with `isinstance(raw["text"], str)`.
 - The `type` of an event is a member of the new `vocalbin.events.EventType`, a `StrEnum`
   with the old values.
+- `words`, `languages` and `languages_hinted` of Deepgram's turn events are tuples
+  instead of lists.
 
 ### Added
 
@@ -82,7 +84,7 @@ because old code can keep running with a different result or has no direct succe
 - The connections to OpenAI, ElevenLabs, Deepgram and Cartesia keep idle HTTP connections
   for 120 seconds instead of 5, so a turn after a pause skips the handshake. SDK and
   HTTP clients you inject keep their own limits.
-- Development checks use Smelt 0.33.0 and its House Policy.
+- Development checks use Smelt 0.34.0 and its House Policy.
 
 ### Deprecated by OpenAI
 
@@ -96,6 +98,8 @@ because old code can keep running with a different result or has no direct succe
   as `OSError`, `RuntimeError` or exceptions of `websockets` and `httpx2`; the original
   stays available as `__cause__`.
 - Errors of your own text or audio source are no longer reported as provider failures.
+- An error that your text or audio source raises while a stream is being stopped is
+  logged. Before, it disappeared without a trace.
 - Cartesia and Deepgram skip live event types they do not know and log them at
   debug level. Before, a new provider event ended the conversation with a `ValueError`.
 - Deepgram opens the sockets of parallel speeches at the same time. Before,
