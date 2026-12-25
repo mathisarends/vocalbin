@@ -10,13 +10,15 @@ load_dotenv()
 
 
 async def main() -> None:
-    async with deepgram.Voice() as voice:
-        async with voice.speak("Audio arrives while it is synthesized.") as speech:
-            print(f"{speech.format.encoding} at {speech.format.sample_rate} Hz")
-            total = 0
-            async for chunk in speech:
-                total += len(chunk)
-                print(f"+{len(chunk)} bytes")
+    async with (
+        deepgram.Voice() as voice,
+        voice.speak("Audio arrives while it is synthesized.") as speech,
+    ):
+        print(f"{speech.format.encoding} at {speech.format.sample_rate} Hz")
+        total = 0
+        async for chunk in speech:
+            total += len(chunk)
+            print(f"+{len(chunk)} bytes")
     print(f"{total} bytes")
 
 

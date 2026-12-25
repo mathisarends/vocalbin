@@ -76,10 +76,12 @@ class Voice(ports.Voice):
     async def _synthesize_over_socket(
         self, text: str | AsyncIterable[str]
     ) -> AsyncGenerator[bytes]:
-        async with self._sockets.acquire(self._config) as lease:
-            async with aclosing(lease.synthesize(text)) as audio:
-                async for chunk in audio:
-                    yield chunk
+        async with (
+            self._sockets.acquire(self._config) as lease,
+            aclosing(lease.synthesize(text)) as audio,
+        ):
+            async for chunk in audio:
+                yield chunk
 
     async def _synthesize_over_http(
         self, text: str | AsyncIterable[str]

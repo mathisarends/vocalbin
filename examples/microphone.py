@@ -18,7 +18,7 @@ async def record() -> AsyncGenerator[bytes]:
     loop = asyncio.get_running_loop()
     chunks: asyncio.Queue[bytes] = asyncio.Queue()
 
-    def deliver(data: Any, frames: int, time: Any, status: Any) -> None:
+    def deliver(data: Any, _frames: int, _time: Any, _status: Any) -> None:
         loop.call_soon_threadsafe(chunks.put_nowait, bytes(data))
 
     with sounddevice.RawInputStream(

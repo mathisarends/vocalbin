@@ -61,8 +61,7 @@ These follow [`AGENTS.md`](AGENTS.md):
   voice, format or parameter. The [`README.md`](README.md) shows only the idea and
   the core API; see
   [development](docs/contributing/development.md#maintain-the-docs).
-- Make sure `uv run pytest` and
-  `uv run smelt check --strict-coverage --fail-on warning` pass before submitting.
+- Make sure `uv run pytest` and `uv run smelt verify` pass before submitting.
 
 A pull request that widens the project's scope only because the implementation is
 technically possible here should be declined or split, as described in

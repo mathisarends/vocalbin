@@ -18,7 +18,10 @@ from vocalbin.text import collect_text, reject_unspeakable, text_chunks
 
 if TYPE_CHECKING:
     from cartesia import AsyncCartesia
-    from cartesia.resources.tts import AsyncWebSocketContext
+    from cartesia.resources.tts import (
+        AsyncTTSResourceConnection,
+        AsyncWebSocketContext,
+    )
 
 
 class Voice(ports.Voice):
@@ -121,14 +124,7 @@ class Voice(ports.Voice):
                             provider="cartesia",
                         )
                     continue
-                try:
-                    event = receiver.result()
-                except StopAsyncIteration:
-                    raise ProviderError(
-                        "Cartesia stopped speaking without a terminal response.",
-                        provider="cartesia",
-                    ) from None
-
+                event = _received_event(receiver)
                 if event.type == "chunk":
                     if audio := event.audio:
                         yield audio
@@ -149,10 +145,31 @@ class Voice(ports.Voice):
             await stop_task(receiver)
             await stop_task(sender)
             await stop_task(disconnected)
-            if socket.state.name != "OPEN":
-                await self._socket.discard(connection)
-            elif not generation_ended:
-                await context.cancel()
+            await self._release_context(
+                connection, context, generation_ended=generation_ended
+            )
+
+    async def _release_context(
+        self,
+        connection: AsyncTTSResourceConnection,
+        context: AsyncWebSocketContext,
+        *,
+        generation_ended: bool,
+    ) -> None:
+        if connection._connection.state.name != "OPEN":
+            await self._socket.discard(connection)
+        elif not generation_ended:
+            await context.cancel()
+
+
+def _received_event(receiver: asyncio.Future[Any]) -> Any:
+    try:
+        return receiver.result()
+    except StopAsyncIteration:
+        raise ProviderError(
+            "Cartesia stopped speaking without a terminal response.",
+            provider="cartesia",
+        ) from None
 
 
 async def _send_text(

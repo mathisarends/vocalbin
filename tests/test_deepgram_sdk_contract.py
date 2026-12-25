@@ -18,6 +18,7 @@ from vocalbin import (
 from vocalbin.deepgram import Transcriber, Voice
 
 deepgram_sdk = pytest.importorskip("deepgram")
+httpx = pytest.importorskip("httpx")
 websockets_server = pytest.importorskip("websockets.asyncio.server")
 
 type Handler = Callable[[Any], Awaitable[None]]
@@ -140,9 +141,11 @@ async def test_deepgram_sdk_carries_aura_speech() -> None:
             await socket.send(json.dumps(message))
         await socket.wait_closed()
 
-    async with deepgram_server(handler) as sdk:
-        async with Voice(sdk=sdk).speak(phrases("Moin")) as speech:
-            chunks = [chunk async for chunk in speech]
+    async with (
+        deepgram_server(handler) as sdk,
+        Voice(sdk=sdk).speak(phrases("Moin")) as speech,
+    ):
+        chunks = [chunk async for chunk in speech]
 
     assert chunks == [b"audio"]
     assert received == [{"type": "Speak", "text": "Moin"}, {"type": "Flush"}]
@@ -258,8 +261,6 @@ async def test_deepgram_sdk_logs_flux_warnings_and_raises_on_errors(
 
 
 async def test_deepgram_sdk_speaks_a_complete_flux_text_over_http() -> None:
-    import httpx
-
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
         assert request.url.path == "/v2/speak"
@@ -297,12 +298,15 @@ async def test_deepgram_reopens_a_warm_socket_after_the_peer_closes_it() -> None
         else:
             await socket.wait_closed()
 
-    async with asyncio.timeout(5), deepgram_server(handler) as sdk:
-        async with Voice(sdk=sdk) as voice:
-            await voice.warm_up()
-            first = await voice.speak("one")
-            await disconnected.wait()
-            second = await voice.speak("two")
+    async with (
+        asyncio.timeout(5),
+        deepgram_server(handler) as sdk,
+        Voice(sdk=sdk) as voice,
+    ):
+        await voice.warm_up()
+        first = await voice.speak("one")
+        await disconnected.wait()
+        second = await voice.speak("two")
 
     assert requests == ["one", "two"]
     assert first.data == second.data == b"audio"
@@ -323,8 +327,6 @@ async def test_deepgram_sdk_reports_aura_warnings() -> None:
 
 
 async def test_deepgram_sdk_transport_timeouts_are_provider_errors() -> None:
-    import httpx
-
     def fail(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("Read timed out", request=request)
 

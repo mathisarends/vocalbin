@@ -5,6 +5,7 @@ uv run --extra realtime --with sounddevice \
 """
 
 import asyncio
+from contextlib import suppress
 
 from dotenv import load_dotenv
 
@@ -39,7 +40,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
+    with suppress(KeyboardInterrupt):
         asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
