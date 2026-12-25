@@ -1,7 +1,8 @@
 # Repository conventions
 
-Use `uv run smelt context <path> --guide` for the rules that apply to a module.
-Run `uv run smelt check --strict-coverage --fail-on warning` before committing.
+Write code in the style of its neighbors, then run `uv run smelt check --changed`
+and repair new findings. Use `uv run smelt explain <rule>` when a finding is unclear.
+Run `uv run smelt verify` before committing.
 
 - Name modules and packages without a leading underscore. Python special
   modules such as `__init__.py` and `__main__.py` keep their standard names.

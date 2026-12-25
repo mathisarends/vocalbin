@@ -261,7 +261,7 @@ class _AwaitFlushTurn:
         self._spent: deque[float] = deque()
 
     async def __call__(self) -> None:
-        while not self._take():
+        while not self._take():  # noqa: ASYNC110 -- No event marks the end of a window.
             await sleep(_FLUSH_WINDOW_SECONDS - (monotonic() - self._spent[0]))
 
     def _take(self) -> bool:

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Development checks use Smelt 0.36.0 with the shared Smelt Policy. `smelt verify`
+  replaces the separate Smelt and Ruff commands.
+
 ## [0.12.0] - 2026-12-23
 
 This release redesigns the public API around two objects: a `Voice` that speaks and a
