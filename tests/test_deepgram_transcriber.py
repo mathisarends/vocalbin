@@ -357,7 +357,7 @@ async def test_a_file_opened_after_cancellation_is_closed(
 
 async def test_the_sdk_retries_with_the_whole_file(tmp_path: Path) -> None:
     deepgram_sdk = pytest.importorskip("deepgram")
-    import httpx
+    httpx = pytest.importorskip("httpx")
 
     data = b"audio" * 30000
     path = tmp_path / "audio.wav"

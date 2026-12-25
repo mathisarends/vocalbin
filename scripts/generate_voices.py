@@ -7,6 +7,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+from vocalbin.cartesia.credentials import Credentials
+
 DEFAULT_OUTPUT = (
     Path(__file__).resolve().parents[1]
     / "vocalbin"
@@ -79,8 +83,6 @@ def fetch_public_voices() -> list[VoiceRecord]:
             "uv run --extra cartesia python scripts/generate_voices.py"
         ) from exc
 
-    from vocalbin.cartesia.credentials import Credentials
-
     api_key = Credentials().api_key.get_secret_value()
     with Cartesia(api_key=api_key) as client:
         return [
@@ -109,8 +111,6 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
-    from dotenv import load_dotenv
-
     # vocalbin reads credentials from the environment only.
     load_dotenv()
     voices = fetch_public_voices()

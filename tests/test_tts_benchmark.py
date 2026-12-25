@@ -1,4 +1,5 @@
 import asyncio
+import weakref
 from collections.abc import AsyncGenerator, AsyncIterable
 from typing import Any
 
@@ -249,8 +250,6 @@ def test_benchmark_pacing_can_be_disabled_for_burst_measurements() -> None:
 
 
 async def test_benchmark_releases_cold_voices_before_constructing_the_next() -> None:
-    import weakref
-
     references: list[weakref.ReferenceType[FakeVoice]] = []
 
     def build() -> Voice:

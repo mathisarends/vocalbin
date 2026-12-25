@@ -18,6 +18,7 @@ from vocalbin import (
 from vocalbin.deepgram import Transcriber, Voice
 
 deepgram_sdk = pytest.importorskip("deepgram")
+httpx = pytest.importorskip("httpx")
 websockets_server = pytest.importorskip("websockets.asyncio.server")
 
 type Handler = Callable[[Any], Awaitable[None]]
@@ -258,8 +259,6 @@ async def test_deepgram_sdk_logs_flux_warnings_and_raises_on_errors(
 
 
 async def test_deepgram_sdk_speaks_a_complete_flux_text_over_http() -> None:
-    import httpx
-
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
         assert request.url.path == "/v2/speak"
@@ -323,8 +322,6 @@ async def test_deepgram_sdk_reports_aura_warnings() -> None:
 
 
 async def test_deepgram_sdk_transport_timeouts_are_provider_errors() -> None:
-    import httpx
-
     def fail(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("Read timed out", request=request)
 
