@@ -14,7 +14,9 @@ from statistics import median
 from time import perf_counter
 from typing import Any
 
-from vocalbin import Voice
+from dotenv import load_dotenv
+
+from vocalbin import Voice, cartesia, deepgram, piper
 
 _DEFAULT_TEXT = "Hello! This is a first-audio latency benchmark."
 
@@ -46,69 +48,71 @@ class Sample:
     audio_bytes: int
 
 
+class PacedText:
+    def __init__(self, options: Options) -> None:
+        self.first_chunk_at: float | None = None
+        self._options = options
+        self._queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1)
+
+    async def produce(self) -> None:
+        if self._options.first_text_delay_ms:
+            await asyncio.sleep(self._options.first_text_delay_ms / 1000)
+        for index, chunk in enumerate(self._options.text_chunks):
+            if index:
+                await asyncio.sleep(self._options.chunk_delay_ms / 1000)
+            else:
+                self.first_chunk_at = perf_counter()
+            await self._queue.put(chunk)
+        await self._queue.put(None)
+
+    async def chunks(self) -> AsyncIterator[str]:
+        while (chunk := await self._queue.get()) is not None:
+            yield chunk
+
+
 def create_voice(options: Options) -> Voice:
     if options.provider == "cartesia":
-        from vocalbin import cartesia
-
         return cartesia.Voice(
             options.voice or "",
             model=options.model or "sonic-3.5",
             max_buffer_delay_ms=options.buffer_delay_ms,
         )
     if options.provider == "deepgram":
-        from vocalbin import deepgram
-
         return deepgram.Voice(options.voice or "aura-2-thalia-en")
-    from vocalbin import piper
-
     return piper.Voice(options.model_path)
 
 
 async def measure(voice: Voice, options: Options) -> Sample:
-    first_text_ms = 0.0
+    text = PacedText(options)
     first_audio_ms: float | None = None
     audio_bytes = 0
     started = perf_counter()
 
-    queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1)
-
-    async def produce_text() -> None:
-        nonlocal first_text_ms
-        if options.first_text_delay_ms:
-            await asyncio.sleep(options.first_text_delay_ms / 1000)
-        for index, chunk in enumerate(options.text_chunks):
-            if index:
-                await asyncio.sleep(options.chunk_delay_ms / 1000)
-            else:
-                first_text_ms = (perf_counter() - started) * 1000
-            await queue.put(chunk)
-        await queue.put(None)
-
-    async def text() -> AsyncIterator[str]:
-        while (chunk := await queue.get()) is not None:
-            yield chunk
-
-    producer = asyncio.create_task(produce_text()) if options.text_chunks else None
+    producer = asyncio.create_task(text.produce()) if options.text_chunks else None
     try:
-        speech = voice.speak(text() if options.text_chunks else options.text)
-        async with asyncio.timeout(options.timeout_seconds):
-            async with speech:
-                async for chunk in speech:
-                    if not chunk:
-                        continue
-                    if first_audio_ms is None:
-                        first_audio_ms = (perf_counter() - started) * 1000
-                    audio_bytes += len(chunk)
+        speech = voice.speak(text.chunks() if options.text_chunks else options.text)
+        async with asyncio.timeout(options.timeout_seconds), speech:
+            async for chunk in speech:
+                if not chunk:
+                    continue
+                if first_audio_ms is None:
+                    first_audio_ms = _elapsed_ms(started)
+                audio_bytes += len(chunk)
     finally:
         if producer is not None:
             producer.cancel()
             with suppress(asyncio.CancelledError):
                 await producer
-    total_ms = (perf_counter() - started) * 1000
+    total_ms = _elapsed_ms(started)
     if first_audio_ms is None:
         raise ValueError(
             "The speech ended without audio; no latency sample was recorded."
         )
+    first_text_ms = (
+        (text.first_chunk_at - started) * 1000
+        if text.first_chunk_at is not None
+        else 0.0
+    )
     return Sample(
         first_audio_ms,
         first_text_ms,
@@ -136,71 +140,80 @@ def request_pause_ms(options: Options) -> int:
     return 3100
 
 
+class Sampler:
+    def __init__(self, options: Options, build: Callable[[], Voice]) -> None:
+        self._setup_ms: list[float] = []
+        self.resolved_config: dict[str, Any] | None = None
+        self._options = options
+        self._build = build
+        self._pause_ms = request_pause_ms(options)
+        self._measured_once = False
+
+    async def measure_cold(self) -> dict[str, Any]:
+        self._setup_ms = []
+        samples = [await self._sample_new_voice() for _ in range(self._options.runs)]
+        return self._phase(samples, warm_up_ms=None, warmup_requests=0)
+
+    async def measure_warm(self) -> dict[str, Any]:
+        self._setup_ms = []
+        async with self._new_voice() as voice:
+            started = perf_counter()
+            async with asyncio.timeout(self._options.timeout_seconds):
+                await voice.warm_up()
+            warm_up_ms = _elapsed_ms(started)
+            for _ in range(self._options.warmup):
+                await self._sample(voice)
+            samples = [await self._sample(voice) for _ in range(self._options.runs)]
+        return self._phase(
+            samples, warm_up_ms=warm_up_ms, warmup_requests=self._options.warmup
+        )
+
+    async def _sample_new_voice(self) -> Sample:
+        async with self._new_voice() as voice:
+            return await self._sample(voice)
+
+    def _new_voice(self) -> Voice:
+        started = perf_counter()
+        voice = self._build()
+        self._setup_ms.append(_elapsed_ms(started))
+        return voice
+
+    async def _sample(self, voice: Voice) -> Sample:
+        if self._measured_once and self._pause_ms:
+            await sleep(self._pause_ms / 1000)
+        self._measured_once = True
+        sample = await measure(voice, self._options)
+        config = getattr(voice, "options", None)
+        if config is not None:
+            self.resolved_config = config.model_dump(mode="json")
+        return sample
+
+    def _phase(
+        self, samples: list[Sample], *, warm_up_ms: float | None, warmup_requests: int
+    ) -> dict[str, Any]:
+        return {
+            "summary": summarize(samples),
+            "samples": [asdict(sample) for sample in samples],
+            "setup_ms": self._setup_ms,
+            "warm_up_ms": warm_up_ms,
+            "warmup_requests": warmup_requests,
+        }
+
+
 async def benchmark(
     options: Options, factory: Callable[[], Voice] | None = None
 ) -> dict[str, Any]:
     build = factory if factory is not None else lambda: create_voice(options)
+    sampler = Sampler(options, build)
     phases: dict[str, Any] = {}
-    pause_ms = request_pause_ms(options)
-    measured_once = False
-
-    async def take_sample(voice: Voice) -> Sample:
-        nonlocal measured_once
-        if measured_once and pause_ms:
-            await sleep(pause_ms / 1000)
-        measured_once = True
-        return await measure(voice, options)
-
-    resolved_config: dict[str, Any] | None = None
-    for mode in ("cold", "warm") if options.mode == "both" else (options.mode,):
-        samples: list[Sample] = []
-        setup_ms: list[float] = []
-        warm_up_ms: float | None = None
-        voice: Voice | None = None
-        try:
-            if mode == "warm":
-                started = perf_counter()
-                voice = build()
-                setup_ms.append((perf_counter() - started) * 1000)
-                started = perf_counter()
-                async with asyncio.timeout(options.timeout_seconds):
-                    await voice.warm_up()
-                warm_up_ms = (perf_counter() - started) * 1000
-                for _ in range(options.warmup):
-                    await take_sample(voice)
-            for _ in range(options.runs):
-                if mode == "cold":
-                    started = perf_counter()
-                    voice = build()
-                    setup_ms.append((perf_counter() - started) * 1000)
-                assert voice is not None
-                try:
-                    samples.append(await take_sample(voice))
-                    config = getattr(voice, "options", None)
-                    if config is not None:
-                        resolved_config = config.model_dump(mode="json")
-                finally:
-                    if mode == "cold":
-                        closing = voice
-                        voice = None
-                        try:
-                            await closing.aclose()
-                        finally:
-                            del closing
-        finally:
-            if voice is not None:
-                await voice.aclose()
-        phases[mode] = {
-            "summary": summarize(samples),
-            "samples": [asdict(sample) for sample in samples],
-            "setup_ms": setup_ms,
-            "warm_up_ms": warm_up_ms,
-            "warmup_requests": options.warmup if mode == "warm" else 0,
-        }
+    if options.mode in ("cold", "both"):
+        phases["cold"] = await sampler.measure_cold()
+    if options.mode in ("warm", "both"):
+        phases["warm"] = await sampler.measure_warm()
     return {
         "options": asdict(options),
-        "request_pause_ms": pause_ms,
-        "resolved_config": resolved_config,
+        "request_pause_ms": request_pause_ms(options),
+        "resolved_config": sampler.resolved_config,
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -208,6 +221,10 @@ async def benchmark(
         },
         "phases": phases,
     }
+
+
+def _elapsed_ms(started: float) -> float:
+    return (perf_counter() - started) * 1000
 
 
 def positive_int(value: str) -> int:
@@ -281,8 +298,6 @@ def parse_options(argv: list[str] | None = None) -> Options:
 
 
 def main(argv: list[str] | None = None) -> None:
-    from dotenv import load_dotenv
-
     # vocalbin reads credentials from the environment only.
     load_dotenv()
     options = parse_options(argv)

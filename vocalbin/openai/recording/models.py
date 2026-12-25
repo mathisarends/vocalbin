@@ -23,6 +23,7 @@ type ResponseFormat = Literal[
 ]
 type TimestampGranularity = Literal["word", "segment"]
 
+_DIARIZATION_MODEL = "gpt-4o-transcribe-diarize"
 _MODELS_WITH_LOGPROBS = {
     "gpt-4o-transcribe",
     "gpt-4o-mini-transcribe",
@@ -30,8 +31,13 @@ _MODELS_WITH_LOGPROBS = {
 }
 _MODELS_WITHOUT_HINTS = {
     *_MODELS_WITH_LOGPROBS,
-    "gpt-4o-transcribe-diarize",
+    _DIARIZATION_MODEL,
     "whisper-1",
+}
+_RESPONSE_FORMATS: dict[str, tuple[ResponseFormat, ...]] = {
+    **dict.fromkeys(_MODELS_WITH_LOGPROBS, ("json", "text")),
+    _DIARIZATION_MODEL: ("json", "text", "diarized_json"),
+    "whisper-1": ("json", "text", "srt", "verbose_json", "vtt"),
 }
 
 
@@ -51,73 +57,14 @@ class RecordingConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_model_capabilities(self) -> Self:
-        if self.model in _MODELS_WITHOUT_HINTS and (
-            isinstance(self.language, tuple) or self.keyterms is not None
-        ):
-            raise ValueError(
-                f"{self.model} does not support several languages or keyterms"
-            )
-
-        if self.model in _MODELS_WITH_LOGPROBS:
-            supported = {"json", "text"}
-            if self.response_format not in supported:
-                raise ValueError(
-                    f"{self.model} supports only response_format json or text"
-                )
-
-        if self.model == "gpt-4o-transcribe-diarize":
-            supported = {
-                "json",
-                "text",
-                "diarized_json",
-            }
-            if self.response_format not in supported:
-                raise ValueError(
-                    f"{self.model} supports only response_format json, text, "
-                    "or diarized_json"
-                )
-            if self.prompt is not None:
-                raise ValueError(f"{self.model} does not support prompt")
-            if self.include is not None:
-                raise ValueError(f"{self.model} does not support include/logprobs")
-            if self.timestamp_granularities is not None:
-                raise ValueError(
-                    f"{self.model} does not support timestamp_granularities"
-                )
-
-        if self.model == "whisper-1":
-            supported = {
-                "json",
-                "text",
-                "srt",
-                "verbose_json",
-                "vtt",
-            }
-            if self.response_format not in supported:
-                raise ValueError(
-                    f"{self.model} supports only response_format json, text, srt, "
-                    "verbose_json, or vtt"
-                )
-
+        self._reject_unsupported_hints()
+        self._reject_unsupported_response_format()
+        if self.model == _DIARIZATION_MODEL:
+            self._reject_unsupported_diarization_options()
         if self.timestamp_granularities is not None:
-            if self.model != "whisper-1":
-                raise ValueError(
-                    "timestamp_granularities is supported only by whisper-1"
-                )
-            if self.response_format != "verbose_json":
-                raise ValueError(
-                    "timestamp_granularities requires response_format='verbose_json'"
-                )
-
+            self._reject_unsupported_timestamps()
         if self.include is not None:
-            if self.model not in _MODELS_WITH_LOGPROBS:
-                raise ValueError(
-                    "include/logprobs is supported only by gpt-4o-transcribe and "
-                    "gpt-4o-mini-transcribe"
-                )
-            if self.response_format != "json":
-                raise ValueError("include/logprobs requires response_format='json'")
-
+            self._reject_unsupported_logprobs()
         return self
 
     def request_params(self) -> dict[str, Any]:
@@ -133,3 +80,49 @@ class RecordingConfig(BaseModel):
             extra_body["keywords"] = list(self.keyterms)
         extra_body |= self.extra_body or {}
         return {**params, "extra_body": extra_body} if extra_body else params
+
+    def _reject_unsupported_hints(self) -> None:
+        if self.model in _MODELS_WITHOUT_HINTS and (
+            isinstance(self.language, tuple) or self.keyterms is not None
+        ):
+            raise ValueError(
+                f"{self.model} does not support several languages or keyterms"
+            )
+
+    def _reject_unsupported_response_format(self) -> None:
+        supported = _RESPONSE_FORMATS.get(self.model)
+        if supported is not None and self.response_format not in supported:
+            raise ValueError(
+                f"{self.model} supports only response_format {_alternatives(supported)}"
+            )
+
+    def _reject_unsupported_diarization_options(self) -> None:
+        if self.prompt is not None:
+            raise ValueError(f"{self.model} does not support prompt")
+        if self.include is not None:
+            raise ValueError(f"{self.model} does not support include/logprobs")
+        if self.timestamp_granularities is not None:
+            raise ValueError(f"{self.model} does not support timestamp_granularities")
+
+    def _reject_unsupported_timestamps(self) -> None:
+        if self.model != "whisper-1":
+            raise ValueError("timestamp_granularities is supported only by whisper-1")
+        if self.response_format != "verbose_json":
+            raise ValueError(
+                "timestamp_granularities requires response_format='verbose_json'"
+            )
+
+    def _reject_unsupported_logprobs(self) -> None:
+        if self.model not in _MODELS_WITH_LOGPROBS:
+            raise ValueError(
+                "include/logprobs is supported only by gpt-4o-transcribe and "
+                "gpt-4o-mini-transcribe"
+            )
+        if self.response_format != "json":
+            raise ValueError("include/logprobs requires response_format='json'")
+
+
+def _alternatives(names: tuple[str, ...]) -> str:
+    *others, last = names
+    separator = ", or " if len(others) > 1 else " or "
+    return ", ".join(others) + separator + last
