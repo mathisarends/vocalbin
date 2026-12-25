@@ -275,17 +275,18 @@ async def test_empty_live_audio_is_rejected() -> None:
 
 
 async def configured(**options: Any) -> dict[str, Any]:
-    updates: list[dict[str, Any]] = []
+    update: asyncio.Future[dict[str, Any]] = asyncio.Future()
 
     async def script(server: Server) -> None:
-        updates.append(await server.wait_for("session.update"))
+        update.set_result(await server.wait_for("session.update"))
 
-    async with realtime(script, **options) as (transcriber, _):
-        async with transcriber.listen(finite_audio()) as turns:
-            assert await anext(turns) == events.Connected()
-            while not updates:
-                await asyncio.sleep(0.01)
-    session: dict[str, Any] = updates[0]["session"]
+    async with (
+        realtime(script, **options) as (transcriber, _),
+        transcriber.listen(finite_audio()) as turns,
+    ):
+        assert await anext(turns) == events.Connected()
+        message = await asyncio.wait_for(update, 5)
+    session: dict[str, Any] = message["session"]
     return session
 
 
