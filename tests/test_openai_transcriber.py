@@ -187,9 +187,11 @@ async def test_finished_audio_is_transcribed_to_the_end() -> None:
         await server.completed("manual", "Bye.")
         await server.wait_closed()
 
-    async with realtime(script) as (transcriber, _):
-        async with transcriber.listen(finite_audio(b"", SAMPLES)) as turns:
-            received = [event async for event in turns]
+    async with (
+        realtime(script) as (transcriber, _),
+        transcriber.listen(finite_audio(b"", SAMPLES)) as turns,
+    ):
+        received = [event async for event in turns]
     assert received[1:] == [
         events.TurnStart(),
         events.TurnUpdate(transcript="bye"),

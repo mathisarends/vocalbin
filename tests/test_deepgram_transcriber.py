@@ -557,7 +557,7 @@ async def test_live_failures_are_provider_errors() -> None:
     [
         pytest.param({"type": "Metadata"}, id="unknown-type"),
         pytest.param(turn("Shrug"), id="unknown-turn-event"),
-        pytest.param(SimpleNamespace(model_dump=lambda: {}), id="no-type"),
+        pytest.param(SimpleNamespace(model_dump=dict), id="no-type"),
         pytest.param(b"binary", id="binary"),
     ],
 )

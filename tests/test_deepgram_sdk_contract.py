@@ -141,9 +141,11 @@ async def test_deepgram_sdk_carries_aura_speech() -> None:
             await socket.send(json.dumps(message))
         await socket.wait_closed()
 
-    async with deepgram_server(handler) as sdk:
-        async with Voice(sdk=sdk).speak(phrases("Moin")) as speech:
-            chunks = [chunk async for chunk in speech]
+    async with (
+        deepgram_server(handler) as sdk,
+        Voice(sdk=sdk).speak(phrases("Moin")) as speech,
+    ):
+        chunks = [chunk async for chunk in speech]
 
     assert chunks == [b"audio"]
     assert received == [{"type": "Speak", "text": "Moin"}, {"type": "Flush"}]
@@ -296,12 +298,15 @@ async def test_deepgram_reopens_a_warm_socket_after_the_peer_closes_it() -> None
         else:
             await socket.wait_closed()
 
-    async with asyncio.timeout(5), deepgram_server(handler) as sdk:
-        async with Voice(sdk=sdk) as voice:
-            await voice.warm_up()
-            first = await voice.speak("one")
-            await disconnected.wait()
-            second = await voice.speak("two")
+    async with (
+        asyncio.timeout(5),
+        deepgram_server(handler) as sdk,
+        Voice(sdk=sdk) as voice,
+    ):
+        await voice.warm_up()
+        first = await voice.speak("one")
+        await disconnected.wait()
+        second = await voice.speak("two")
 
     assert requests == ["one", "two"]
     assert first.data == second.data == b"audio"
