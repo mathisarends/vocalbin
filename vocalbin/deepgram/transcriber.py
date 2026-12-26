@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from copy import deepcopy
-from typing import TYPE_CHECKING, Self, TypedDict, Unpack, cast, overload
+from typing import TYPE_CHECKING, Self, TypedDict, Unpack, overload
 
 from vocalbin import ports
 from vocalbin.audio import LiveAudio, Recording
@@ -58,7 +58,7 @@ class Transcriber(ports.Transcriber[Recording | LiveAudio]):
 
     @property
     def options(self) -> TranscriberOptions:
-        return cast(TranscriberOptions, deepcopy(self._options))
+        return deepcopy(self._options)
 
     @property
     def sdk(self) -> AsyncDeepgramClient:

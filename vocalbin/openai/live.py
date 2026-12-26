@@ -1,14 +1,25 @@
 import asyncio
 import base64
 import json
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from contextlib import AsyncExitStack, contextmanager
 from enum import StrEnum
 from typing import Any, Literal, Self
 
 from openai import AsyncOpenAI
 from openai.resources.realtime.realtime import AsyncRealtimeConnection
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from openai.types.realtime import (
+    ConversationItemInputAudioTranscriptionCompletedEvent,
+    ConversationItemInputAudioTranscriptionDeltaEvent,
+    ConversationItemInputAudioTranscriptionFailedEvent,
+    InputAudioBufferClearedEvent,
+    InputAudioBufferCommittedEvent,
+    InputAudioBufferSpeechStartedEvent,
+    RealtimeError,
+    RealtimeErrorEvent,
+    RealtimeServerEvent,
+)
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from vocalbin import events
 from vocalbin.audio import Encoding, LiveAudio
@@ -102,9 +113,9 @@ class LiveConfig(BaseModel):
             return self.turn_detection
         return SemanticVad()
 
-    def session_update(self) -> dict[str, Any]:
+    def session_update(self) -> dict[str, JsonValue]:
         turn_detection = self.effective_turn_detection
-        session: dict[str, Any] = {
+        session: dict[str, JsonValue] = {
             "type": "transcription",
             "audio": {
                 "input": {
@@ -125,7 +136,7 @@ class LiveConfig(BaseModel):
             session["include"] = ["item.input_audio_transcription.logprobs"]
         return {"type": "session.update", "session": session}
 
-    def _transcription_settings(self) -> dict[str, Any]:
+    def _transcription_settings(self) -> dict[str, JsonValue]:
         settings = self.model_dump(
             include={"model", "prompt", "delay"}, exclude_none=True
         )
@@ -223,7 +234,7 @@ class LiveSession:
             await self._send({"type": "input_audio_buffer.append", "audio": encoded})
             self._has_uncommitted_audio = True
 
-    async def _send(self, message: dict[str, Any]) -> None:
+    async def _send(self, message: Mapping[str, JsonValue]) -> None:
         connection = self._open_connection()
         with _translate_socket_errors():
             await connection.send_raw(json.dumps(message))
@@ -249,25 +260,34 @@ class _Turns:
     def are_complete(self) -> bool:
         return self._input_cleared and not self._pending
 
-    def follow(self, message: dict[str, Any]) -> events.Event | None:
-        item: str = message.get("item_id", "")
-        match message.get("type"):
-            case "input_audio_buffer.speech_started":
+    def follow(self, message: RealtimeServerEvent) -> events.Event | None:
+        match message:
+            case InputAudioBufferSpeechStartedEvent(item_id=item):
                 self._speaking = item
                 self._texts[item] = ""
                 return events.TurnStart()
-            case "input_audio_buffer.committed":
+            case InputAudioBufferCommittedEvent(item_id=item):
                 self._commit(item)
-            case "input_audio_buffer.cleared":
+            case InputAudioBufferClearedEvent():
                 self._input_cleared = True
-            case "conversation.item.input_audio_transcription.delta":
-                return self._extend(item, message["delta"])
-            case "conversation.item.input_audio_transcription.completed":
-                return self._complete(item, message)
-            case "conversation.item.input_audio_transcription.failed":
-                raise _provider_error(message["error"])
-            case "error" if not _is_redundant_final_commit(message["error"]):
-                raise _provider_error(message["error"])
+            case ConversationItemInputAudioTranscriptionDeltaEvent(
+                item_id=item, delta=str(delta)
+            ):
+                return self._extend(item, delta)
+            case ConversationItemInputAudioTranscriptionCompletedEvent():
+                return self._complete(message)
+            case ConversationItemInputAudioTranscriptionFailedEvent(error=failure):
+                raise ProviderError(
+                    failure.message or "The transcription failed.",
+                    provider="openai",
+                    error_code=failure.code,
+                )
+            case RealtimeErrorEvent(error=error) if not _is_redundant_final_commit(
+                error
+            ):
+                raise ProviderError(
+                    error.message, provider="openai", error_code=error.code
+                )
         return None
 
     def _commit(self, item: str) -> None:
@@ -284,41 +304,36 @@ class _Turns:
         self._texts[item] += delta
         return events.TurnUpdate(transcript=self._texts[item])
 
-    def _complete(self, item: str, message: dict[str, Any]) -> TurnEnd | None:
-        self._pending.discard(item)
-        if self._texts.pop(item, None) is None:
+    def _complete(
+        self, message: ConversationItemInputAudioTranscriptionCompletedEvent
+    ) -> TurnEnd | None:
+        self._pending.discard(message.item_id)
+        if self._texts.pop(message.item_id, None) is None:
             return None
+        details = message.model_dump(include={"logprobs", "usage"}, exclude_unset=True)
         return TurnEnd(
-            transcript=message["transcript"].strip(),
-            logprobs=message.get("logprobs"),
-            usage=message.get("usage"),
+            transcript=message.transcript.strip(),
+            logprobs=details.get("logprobs"),
+            usage=details.get("usage"),
         )
 
 
-async def _receive(connection: AsyncRealtimeConnection) -> dict[str, Any] | None:
+async def _receive(connection: AsyncRealtimeConnection) -> RealtimeServerEvent | None:
     from websockets.exceptions import ConnectionClosedOK
 
     try:
         with _translate_socket_errors():
-            payload = await connection.recv_bytes()
+            return await connection.recv()
     except ProviderError as exc:
         if isinstance(exc.__cause__, ConnectionClosedOK):
             return None
         raise
-    message: dict[str, Any] = json.loads(payload)
-    return message
 
 
-def _is_redundant_final_commit(error: dict[str, Any]) -> bool:
+def _is_redundant_final_commit(error: RealtimeError) -> bool:
     return (
-        error.get("event_id") == _FINAL_COMMIT_ID
-        and error.get("code") == "input_audio_buffer_commit_empty"
-    )
-
-
-def _provider_error(error: dict[str, Any]) -> ProviderError:
-    return ProviderError(
-        error["message"], provider="openai", error_code=error.get("code")
+        error.event_id == _FINAL_COMMIT_ID
+        and error.code == "input_audio_buffer_commit_empty"
     )
 
 

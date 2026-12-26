@@ -33,11 +33,11 @@ class _AsyncMultipart:
         self._stream = stream
         self.seek(0)
 
-    # smelt: ignore-next[complexity/unused-definition] -- The SDK calls it on a retry.
+    # smelt: ignore-next[complexity/unused-definition] -- The SDK calls it before sending.
     def seekable(self) -> bool:
         return True
 
-    # smelt: ignore-next[complexity/unused-definition] -- The SDK calls it on a retry.
+    # smelt: ignore-next[complexity/unused-definition] -- The SDK calls it before sending.
     def tell(self) -> int:
         return self._offset
 
