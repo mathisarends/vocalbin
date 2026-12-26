@@ -125,8 +125,8 @@ ignore:
       - vocalbin.deepgram.live
       - vocalbin.piper.voice
     reason: >-
-      These TypedDicts are unpacked with ** into SDK calls, which a Pydantic model
-      does not support.
+      These TypedDicts, or the mapping that contains them, are unpacked with ** into
+      SDK calls, which a Pydantic model does not support.
   - rule: typing/untyped-dict-return
     modules: [vocalbin.deepgram.recording, vocalbin.deepgram.speech]
     reason: >-
@@ -146,5 +146,5 @@ ignore:
   - rule: pydantic/mutable-field-in-frozen-model
     modules: [vocalbin.openai.events, vocalbin.transcript]
     reason: >-
-      usage and raw are provider JSON, copied by validation for a single receiver,
-      and json.dumps() rejects a read-only mapping.
+      usage and raw are provider JSON, copied by validation for a single receiver.
+      Both fields are published as dict.
