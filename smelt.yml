@@ -144,11 +144,6 @@ ignore:
     modules: [vocalbin.cartesia.generated.voices]
     reason: scripts/generate_voices.py writes the header that marks the file as generated.
   - rule: pydantic/mutable-field-in-frozen-model
-    modules: [vocalbin.openai.recording.models]
-    reason: >-
-      chunking_strategy and extra_body are open JSON that the SDK takes as dict.
-      The transcriber copies them on the way in and out, so callers share no state.
-  - rule: pydantic/mutable-field-in-frozen-model
     modules: [vocalbin.openai.events, vocalbin.transcript]
     reason: >-
       usage and raw are provider JSON, copied by validation for a single receiver,

@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any, Literal, Self
 
 from pydantic import (
@@ -52,8 +53,8 @@ class RecordingConfig(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=1)
     timestamp_granularities: tuple[TimestampGranularity, ...] | None = None
     include: tuple[Literal["logprobs"], ...] | None = None
-    chunking_strategy: Literal["auto"] | dict[str, JsonValue] | None = None
-    extra_body: dict[str, JsonValue] | None = None
+    chunking_strategy: Literal["auto"] | Mapping[str, JsonValue] | None = None
+    extra_body: Mapping[str, JsonValue] | None = None
 
     @model_validator(mode="after")
     def validate_model_capabilities(self) -> Self:
