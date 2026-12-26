@@ -123,7 +123,6 @@ ignore:
       - vocalbin.cartesia.live
       - vocalbin.cartesia.speech
       - vocalbin.deepgram.live
-      - vocalbin.deepgram.recording
       - vocalbin.piper.voice
     reason: >-
       These TypedDicts are unpacked with ** into SDK calls, which a Pydantic model

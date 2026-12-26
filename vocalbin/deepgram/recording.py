@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Self, TypedDict, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -17,6 +17,7 @@ from vocalbin.deepgram.hints import Keyterms, Language
 
 if TYPE_CHECKING:
     from deepgram import AsyncDeepgramClient, ListenV1Response
+    from deepgram.core.request_options import RequestOptions
     from deepgram.listen.v1.media import MediaTranscribeResponse
 
 type RecordingModel = Literal["nova-3", "nova-3-general", "nova-3-medical", "nova-2"]
@@ -80,15 +81,18 @@ class RecordingConfig(BaseModel):
         return {**params, "model": self.effective_model}
 
 
-class _Headerless(TypedDict, total=False):
-    encoding: str
-    sample_rate: int
-
-
 @dataclass(frozen=True, slots=True)
 class Upload:
     source: bytes | Path
-    headerless: _Headerless = field(default_factory=_Headerless)
+    headerless_encoding: str | None = None
+    headerless_sample_rate: int | None = None
+
+    @property
+    def request_options(self) -> RequestOptions | None:
+        if self.headerless_sample_rate is None:
+            return None
+        query = {"sample_rate": self.headerless_sample_rate}
+        return {"additional_query_parameters": query}
 
 
 def to_upload(recording: Recording) -> Upload:
@@ -106,8 +110,7 @@ def to_upload(recording: Recording) -> Upload:
         return Upload(recording.data)
     if format.sample_rate is None:
         raise ValueError(f"Headerless {encoding} audio needs a sample_rate")
-    headerless = _Headerless(encoding=encoding, sample_rate=format.sample_rate)
-    return Upload(recording.data, headerless)
+    return Upload(recording.data, encoding, format.sample_rate)
 
 
 async def transcribe(
@@ -117,8 +120,9 @@ async def transcribe(
         with translate_errors():
             result = await sdk.listen.v1.media.transcribe_file(
                 request=cast("bytes | AsyncIterator[bytes]", body),
+                encoding=upload.headerless_encoding,
+                request_options=upload.request_options,
                 **config.request_params(),
-                **cast(dict[str, Any], upload.headerless),
             )
     return _to_transcript(result)
 

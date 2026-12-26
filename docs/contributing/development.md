@@ -106,7 +106,8 @@ when a provider changes.
 - A failed handshake reports the request headers, including the API key. The chained
   SDK error is stripped of it before it can reach a traceback.
 - Message types that the SDK does not know arrive as plain dictionaries.
-- WebSocket options are query parameters, so numbers are sent as strings.
+- WebSocket options are query parameters, so numbers become strings.
+- `transcribe_file()` takes no sample rate. Headerless audio puts it in the query.
 - The `type` of a `TurnInfo` message would overwrite the type of the vocalbin event.
 - The SDK retries with the same request body, which HTTPX iterates again. The file is
   rewound at the start of every iteration.

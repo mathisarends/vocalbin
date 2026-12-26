@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `deepgram.Transcriber` transcribes headerless µ-law and A-law recordings.
+  The call failed because the Deepgram SDK has no argument for the sample rate.
+
 ### Changed
 
 - Development checks use Smelt 0.37.0 with the shared Smelt Policy. `smelt verify`
