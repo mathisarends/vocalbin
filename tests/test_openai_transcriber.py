@@ -104,6 +104,13 @@ def finite_audio(*values: bytes) -> LiveAudio:
     return LiveAudio(chunks(*(values or (SAMPLES,))), sample_rate=24_000)
 
 
+async def take(
+    stream: AsyncIterator[events.Event], count: int
+) -> AsyncIterator[events.Event]:
+    for _ in range(count):
+        yield await anext(stream)
+
+
 async def open_microphone(closed: asyncio.Event) -> AsyncGenerator[bytes]:
     try:
         while True:
@@ -173,6 +180,45 @@ async def test_awaiting_live_audio_returns_the_first_turn() -> None:
     assert turn.logprobs == (
         openai.events.Logprob(token="Light", logprob=-0.1, bytes=(76,)),
     )
+
+
+async def test_a_turn_keeps_the_usage_openai_reports_and_skips_new_messages() -> None:
+    usage = {
+        "type": "tokens",
+        "total_tokens": 26,
+        "input_tokens": 17,
+        "input_token_details": {"text_tokens": 0, "audio_tokens": 17},
+        "output_tokens": 9,
+        "tokens_of_a_later_api_version": 1,
+    }
+
+    async def script(server: Server) -> None:
+        await server.wait_for("input_audio_buffer.append")
+        await server.send("session.message_of_a_later_api_version", item_id="first")
+        await server.speech_started("first")
+        await server.committed("first")
+        await server.completed(
+            "first",
+            "Light on.",
+            event_id="event",
+            content_index=0,
+            logprobs=None,
+            usage=usage,
+        )
+        await server.wait_closed()
+
+    call = LiveAudio(open_microphone(asyncio.Event()), sample_rate=24_000)
+    async with (
+        realtime(script) as (transcriber, _),
+        transcriber.listen(call) as turns,
+    ):
+        received = [event async for event in take(turns, 3)]
+
+    assert received == [
+        events.Connected(),
+        events.TurnStart(),
+        openai.events.TurnEnd(transcript="Light on.", usage=usage),
+    ]
 
 
 async def test_finished_audio_is_transcribed_to_the_end() -> None:

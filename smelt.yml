@@ -133,10 +133,10 @@ ignore:
       The mappings are keyword arguments for SDK calls. speak.v1 and speak.v2 accept
       different keywords, and transcribe_file takes every option of the config.
   - rule: typing/untyped-dict-return
-    modules: [vocalbin.openai.live, vocalbin.openai.recording.models]
+    modules: [vocalbin.openai.recording.models]
     reason: >-
-      The mappings are JSON messages and SDK keyword arguments. The SDK's own types
-      reject the null values that turn a session default off.
+      transcriptions.create() takes the mapping as keyword arguments, and a streamed
+      upload turns the same mapping into form fields.
   - rule: pydantic/forbidden-settings-default
     modules: [vocalbin.piper.config]
     reason: Without PIPER_CONFIG_PATH Piper reads the JSON file beside the model.
