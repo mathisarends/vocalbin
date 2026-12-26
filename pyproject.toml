@@ -35,7 +35,7 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",
     "python-dotenv>=1.1.0",
-    "smelt-cli[policy]==0.36.0",
+    "smelt-cli[policy]==0.37.0",
     "soxr>=1.0,<2",
 ]
 release = [
