@@ -282,6 +282,35 @@ async def test_deepgram_sdk_speaks_a_complete_flux_text_over_http() -> None:
     assert audio == Audio(b"pcm", AudioFormat(Encoding.PCM_S16LE, 24000))
 
 
+@pytest.mark.parametrize("encoding", [Encoding.MULAW, Encoding.ALAW])
+async def test_deepgram_sdk_describes_headerless_phone_audio(
+    encoding: Encoding,
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/listen"
+        assert dict(request.url.params) == {
+            "model": "nova-3",
+            "encoding": encoding.value,
+            "sample_rate": "8000",
+        }
+        assert request.content == b"call"
+        channel = {"alternatives": [{"transcript": "Hello"}]}
+        return httpx.Response(
+            200,
+            json={
+                "metadata": {"request_id": "id"},
+                "results": {"channels": [channel]},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        sdk = deepgram_sdk.AsyncDeepgramClient(api_key="test", httpx_client=http)
+        recording = Audio(b"call", AudioFormat(encoding, 8000))
+        transcript = await Transcriber(sdk=sdk).listen(recording)
+
+    assert transcript.text == "Hello"
+
+
 async def test_deepgram_reopens_a_warm_socket_after_the_peer_closes_it() -> None:
     disconnected = asyncio.Event()
     requests: list[str] = []

@@ -73,7 +73,8 @@ class FakeSdk:
     async def _transcribe(self, *, request: Any, **params: Any) -> Any:
         if not isinstance(request, bytes):
             request = b"".join([chunk async for chunk in request])
-        self.requests.append({"request": request, **params})
+        sent = {name: value for name, value in params.items() if value is not None}
+        self.requests.append({"request": request, **sent})
         return self.result
 
 
@@ -159,14 +160,9 @@ async def test_recording_options_are_sent_under_deepgrams_names() -> None:
     }
 
 
-async def test_headerless_phone_audio_is_described_to_deepgram() -> None:
-    sdk = FakeSdk(result=response())
-    transcriber = make_transcriber(sdk)
+async def test_headerless_phone_audio_needs_a_sample_rate() -> None:
+    transcriber = make_transcriber(FakeSdk())
 
-    await transcriber.listen(Audio(b"call", AudioFormat(Encoding.MULAW, 8000)))
-
-    assert sdk.requests[0]["encoding"] == "mulaw"
-    assert sdk.requests[0]["sample_rate"] == 8000
     with pytest.raises(ValueError, match="needs a sample_rate"):
         transcriber.listen(Audio(b"call", AudioFormat(Encoding.ALAW)))
 
