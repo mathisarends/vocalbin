@@ -49,12 +49,16 @@ class FakePiperSdk:
         return self.voice
 
 
+def chosen_settings(**settings: Any) -> dict[str, Any]:
+    return {name: value for name, value in settings.items() if value is not None}
+
+
 @pytest.fixture(autouse=True)
 def piper_sdk(monkeypatch: pytest.MonkeyPatch) -> FakePiperSdk:
     sdk = FakePiperSdk()
     monkeypatch.setitem(sys.modules, "piper", SimpleNamespace(PiperVoice=sdk))
     monkeypatch.setitem(
-        sys.modules, "piper.config", SimpleNamespace(SynthesisConfig=dict)
+        sys.modules, "piper.config", SimpleNamespace(SynthesisConfig=chosen_settings)
     )
     return sdk
 

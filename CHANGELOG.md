@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `piper.VoiceConfig.synthesis_params()` is removed. It was undocumented; read the
+  fields of `voice.options` instead.
+
 ### Fixed
 
 - `deepgram.Transcriber` transcribes headerless µ-law and A-law recordings.

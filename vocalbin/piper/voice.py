@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, AsyncIterable
 from contextlib import aclosing
 from pathlib import Path
-from typing import TYPE_CHECKING, Self, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Self, TypedDict, Unpack
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,13 +27,6 @@ class VoiceOptions(TypedDict, total=False):
     max_buffer_chunks: int
 
 
-class SynthesisParams(TypedDict, total=False):
-    speaker_id: int
-    length_scale: float
-    noise_scale: float
-    noise_w_scale: float
-
-
 class VoiceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -42,10 +35,6 @@ class VoiceConfig(BaseModel):
     noise_scale: float | None = Field(default=None, ge=0)
     noise_w_scale: float | None = Field(default=None, ge=0)
     max_buffer_chunks: int = Field(default=2, ge=1)
-
-    def synthesis_params(self) -> SynthesisParams:
-        params = self.model_dump(exclude={"max_buffer_chunks"}, exclude_none=True)
-        return cast(SynthesisParams, params)
 
 
 class Voice(ports.Voice):
@@ -81,7 +70,7 @@ class Voice(ports.Voice):
     ) -> AsyncGenerator[bytes]:
         complete_text = await collect_text(text)
         voice = await self._model.load()
-        settings = _to_sdk(self._config.synthesis_params())
+        settings = _to_sdk(self._config)
         chunks = (
             chunk.audio_int16_bytes
             for chunk in voice.synthesize(complete_text, syn_config=settings)
@@ -93,9 +82,14 @@ class Voice(ports.Voice):
                 yield chunk
 
 
-def _to_sdk(params: SynthesisParams) -> SynthesisConfig:
+def _to_sdk(config: VoiceConfig) -> SynthesisConfig:
     try:
         from piper.config import SynthesisConfig
     except ImportError as exc:
         raise ImportError("Piper support requires `vocalbin[piper]`.") from exc
-    return SynthesisConfig(**params)
+    return SynthesisConfig(
+        speaker_id=config.speaker_id,
+        length_scale=config.length_scale,
+        noise_scale=config.noise_scale,
+        noise_w_scale=config.noise_w_scale,
+    )
