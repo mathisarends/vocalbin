@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Development checks use Smelt 0.36.0 with the shared Smelt Policy. `smelt verify`
+- Development checks use Smelt 0.37.0 with the shared Smelt Policy. `smelt verify`
   replaces the separate Smelt and Ruff commands.
 
 ## [0.12.0] - 2026-12-23
