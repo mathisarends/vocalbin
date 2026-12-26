@@ -79,7 +79,7 @@ class Transcriber(ports.Transcriber[Recording | LiveAudio]):
 
     @property
     def options(self) -> TranscriberOptions:
-        return cast(TranscriberOptions, deepcopy(self._options))
+        return deepcopy(self._options)
 
     @property
     def sdk(self) -> AsyncOpenAI:

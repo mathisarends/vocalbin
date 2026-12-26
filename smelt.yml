@@ -137,11 +137,6 @@ ignore:
     reason: >-
       The mappings are JSON messages and SDK keyword arguments. The SDK's own types
       reject the null values that turn a session default off.
-  - rule: typing/untyped-dict-return
-    modules: [vocalbin.options]
-    reason: >-
-      Each provider's TranscriberOptions names the fields. The shared helper only
-      checks them and hands them back.
   - rule: pydantic/forbidden-settings-default
     modules: [vocalbin.piper.config]
     reason: Without PIPER_CONFIG_PATH Piper reads the JSON file beside the model.

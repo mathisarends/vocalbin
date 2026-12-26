@@ -31,8 +31,8 @@ class ListeningOptions[RecordingT: BaseModel, LiveT: BaseModel]:
     recording_type: type[RecordingT]
     live_type: type[LiveT]
 
-    def validated(self, options: Mapping[str, Any]) -> Mapping[str, Any]:
-        copied = deepcopy(dict(options))
+    def validated[OptionsT: Mapping[str, object]](self, options: OptionsT) -> OptionsT:
+        copied = deepcopy(options)
         try:
             self.for_recording(copied)
         except ValueError as recording_error:
