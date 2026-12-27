@@ -14,8 +14,8 @@
 
 ### Changed
 
-- Development checks use Smelt 0.37.0 with the shared Smelt Policy. `smelt verify`
-  replaces the separate Smelt and Ruff commands.
+- Development checks use Smelt 0.38.0 with the shared Smelt Policy. Ruff is a direct
+  development dependency and runs separately.
 
 ## [0.12.0] - 2026-12-23
 

@@ -29,8 +29,21 @@ jobs:
       - name: Check public API types
         run: uv run mypy
 
-      - name: Check architecture, source conventions and formatting
-        run: uv run --frozen smelt verify --format github
+      - name: Check the managed Smelt base
+        if: ${{ !cancelled() }}
+        run: uv run --frozen smelt policy check --active
+
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: uv run --frozen ruff check --no-fix --no-fix-only --output-format github
+
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        run: uv run --frozen ruff format --check --output-format github
+
+      - name: Check architecture and source conventions
+        if: ${{ !cancelled() }}
+        run: uv run --frozen smelt check --format github
 
       - name: Run unit tests
         run: uv run pytest

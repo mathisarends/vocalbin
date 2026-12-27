@@ -5,7 +5,10 @@ Read the [vision](../../vision.md) for what belongs in the library and
 
 ```bash
 uv sync --all-extras
-uv run smelt verify
+uv run smelt policy check --active
+uv run ruff check --no-fix --no-fix-only
+uv run ruff format --check
+uv run smelt check
 uv run mypy
 uv run pytest
 ```
@@ -14,10 +17,9 @@ Tests run offline against fake clients and require 100% statement and branch
 coverage.
 
 The provider boundaries and source conventions are defined in
-[`smelt.yml`](../../smelt.yml). `smelt verify` checks them together with Ruff and
-formatting; `uv run smelt check --changed` reports only new findings. Install the
-matching Codex skill with `uv run smelt skill install`, and add `--force` after an
-upgrade.
+[`smelt.yml`](../../smelt.yml). `uv run smelt check --changed` reports only new
+findings. Install the Codex skill with `uv run smelt skill install`; add `--force`
+after an upgrade.
 
 Keep provider SDKs out of the shared core, including through intermediate
 imports. Put public methods before their private helpers and make parameters
@@ -27,9 +29,9 @@ for events and tasks so a stalled stream fails the test.
 Import provider SDKs inside the function that needs them, so that a provider package
 imports without its extra. Ruff's `TID253` rejects them at module level.
 
-Never edit the files in `.smelt/`, the managed copies of the shared
-[Smelt Policy](https://github.com/mathisarends/smelt/blob/main/docs/policy.md).
-After raising the `smelt-cli` pin, run `uv run smelt policy sync`.
+Never edit `.smelt/base.yml`. After raising the `smelt-cli` pin, update it with
+`uv run smelt policy sync`
+([Smelt Policy](https://github.com/mathisarends/smelt/blob/main/docs/policy.md)).
 
 ## Provider behavior the code relies on
 

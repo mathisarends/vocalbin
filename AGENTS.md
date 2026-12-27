@@ -2,7 +2,14 @@
 
 Write code in the style of its neighbors, then run `uv run smelt check --changed`
 and repair new findings. Use `uv run smelt explain <rule>` when a finding is unclear.
-Run `uv run smelt verify` before committing.
+Before committing, run every check, also when an earlier one fails:
+
+```bash
+uv run smelt policy check --active
+uv run ruff check --no-fix --no-fix-only
+uv run ruff format --check
+uv run smelt check
+```
 
 - Name modules and packages without a leading underscore. Python special
   modules such as `__init__.py` and `__main__.py` keep their standard names.
