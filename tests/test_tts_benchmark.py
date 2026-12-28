@@ -104,35 +104,38 @@ async def test_benchmark_separates_new_voices_and_warm_reuse() -> None:
     assert len(report["phases"]["warm"]["samples"]) == 3
 
 
+class _BrokenVoice(FakeVoice):
+    async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+        raise RuntimeError("failed")
+        yield b"unreachable"
+
+
 @pytest.mark.parametrize("mode", ["cold", "warm"])
 async def test_benchmark_closes_voices_after_failed_measurements(mode: str) -> None:
-    class BrokenVoice(FakeVoice):
-        async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
-            raise RuntimeError("failed")
-            yield b"unreachable"
-
-    voice = BrokenVoice()
+    voice = _BrokenVoice()
     with pytest.raises(RuntimeError, match="failed"):
         await bench.benchmark(bench.Options("fake", mode=mode, runs=1), lambda: voice)
     assert voice.closed
     assert voice.speech_closed
 
 
+class _EmptyVoice(FakeVoice):
+    async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+        if False:
+            yield b""
+
+
+class _StalledVoice(FakeVoice):
+    async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+        await asyncio.Event().wait()
+        yield b"unreachable"
+
+
 async def test_benchmark_rejects_empty_audio_and_times_out_with_cleanup() -> None:
-    class EmptyVoice(FakeVoice):
-        async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
-            if False:
-                yield b""
-
     with pytest.raises(ValueError, match="without audio"):
-        await bench.measure(EmptyVoice(), bench.Options("fake"))
+        await bench.measure(_EmptyVoice(), bench.Options("fake"))
 
-    class StalledVoice(FakeVoice):
-        async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
-            await asyncio.Event().wait()
-            yield b"unreachable"
-
-    voice = StalledVoice()
+    voice = _StalledVoice()
     with pytest.raises(TimeoutError):
         await bench.measure(voice, bench.Options("fake", timeout_seconds=0.01))
     assert voice.speech_closed
@@ -212,16 +215,17 @@ def test_benchmark_builds_the_selected_voice(
     assert voice.options == expected
 
 
-async def test_benchmark_produces_text_while_connection_setup_is_waiting() -> None:
-    class ConnectingVoice(FakeVoice):
-        async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
-            assert not isinstance(text, str)
-            await asyncio.sleep(0.02)
-            async for chunk in text:
-                yield chunk.encode()
+class _ConnectingVoice(FakeVoice):
+    async def audio(self, text: str | AsyncIterable[str]) -> AsyncGenerator[bytes]:
+        assert not isinstance(text, str)
+        await asyncio.sleep(0.02)
+        async for chunk in text:
+            yield chunk.encode()
 
+
+async def test_benchmark_produces_text_while_connection_setup_is_waiting() -> None:
     sample = await bench.measure(
-        ConnectingVoice(), bench.Options("fake", text_chunks=("Hi",))
+        _ConnectingVoice(), bench.Options("fake", text_chunks=("Hi",))
     )
     assert sample.first_text_ms < sample.first_audio_ms
     assert sample.text_to_first_audio_ms > 0

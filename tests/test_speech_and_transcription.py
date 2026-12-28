@@ -152,17 +152,18 @@ async def test_a_cancelled_recording_has_no_transcript() -> None:
         await transcription
 
 
-async def test_live_audio_forwards_any_async_iterable() -> None:
-    class Call:
-        async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield b"one"
-            yield b""
-            yield b"two"
+class _PhoneCall:
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"one"
+        yield b""
+        yield b"two"
 
+
+async def test_live_audio_forwards_any_async_iterable() -> None:
     sent: list[bytes] = []
 
     async def send(chunk: bytes) -> None:
         sent.append(chunk)
 
-    await forward_audio(LiveAudio(Call(), sample_rate=8_000), send)
+    await forward_audio(LiveAudio(_PhoneCall(), sample_rate=8_000), send)
     assert sent == [b"one", b"two"]

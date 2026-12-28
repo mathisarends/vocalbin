@@ -234,14 +234,15 @@ async def test_text_chunks_are_sent_over_a_socket_as_they_arrive() -> None:
     ]
 
 
+class _SpeakingSocket(EchoSocket):
+    async def send_text(self, message: Any) -> None:
+        self.responses.put_nowait(message["text"].encode())
+
+    async def send_flush(self) -> None:
+        self.responses.put_nowait(ControlMessage(type="Flushed"))
+
+
 async def test_the_first_sentence_is_audible_while_text_is_still_written() -> None:
-    class SpeakingSocket(EchoSocket):
-        async def send_text(self, message: Any) -> None:
-            self.responses.put_nowait(message["text"].encode())
-
-        async def send_flush(self) -> None:
-            self.responses.put_nowait(ControlMessage(type="Flushed"))
-
     release = asyncio.Event()
 
     async def llm() -> AsyncIterator[str]:
@@ -250,7 +251,7 @@ async def test_the_first_sentence_is_audible_while_text_is_still_written() -> No
         yield "Second."
 
     async with asyncio.timeout(5):
-        async with make_voice(sdk_with(SpeakingSocket())).speak(llm()) as speech:
+        async with make_voice(sdk_with(_SpeakingSocket())).speak(llm()) as speech:
             assert await anext(speech) == b"First. "
             release.set()
             assert await collect(speech) == [b"Second."]
@@ -288,15 +289,16 @@ async def test_text_chunks_without_text_are_rejected() -> None:
     assert socket.flushes == 0
 
 
-async def test_audio_is_awaited_after_all_text_was_sent() -> None:
-    class SlowSocket(FakeSocket):
-        async def __aiter__(self) -> AsyncIterator[Any]:
-            while not self.flushes:
-                await asyncio.sleep(0)
+class _FlushAwaitingSocket(FakeSocket):
+    async def __aiter__(self) -> AsyncIterator[Any]:
+        while not self.flushes:
             await asyncio.sleep(0)
-            yield ControlMessage(type="Flushed")
+        await asyncio.sleep(0)
+        yield ControlMessage(type="Flushed")
 
-    voice = make_voice(sdk_with(SlowSocket([])))
+
+async def test_audio_is_awaited_after_all_text_was_sent() -> None:
+    voice = make_voice(sdk_with(_FlushAwaitingSocket([])))
 
     assert await collect(voice.speak(phrases("Hallo"))) == []
 

@@ -212,16 +212,17 @@ async def test_openai_listen_explains_the_missing_websockets_extra(
         await drain(openai_listen("ws://127.0.0.1:1", live_audio()))
 
 
-async def test_an_openai_answer_interrupted_mid_body_is_a_provider_error() -> None:
-    class BrokenBody(httpx2.AsyncByteStream):
-        async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield b"{"
-            raise httpx2.RemoteProtocolError("peer closed connection")
+class _BrokenBody(httpx2.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"{"
+        raise httpx2.RemoteProtocolError("peer closed connection")
 
+
+async def test_an_openai_answer_interrupted_mid_body_is_a_provider_error() -> None:
     recording = Audio(b"audio", AudioFormat(Encoding.MP3))
 
     def respond(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(200, stream=BrokenBody())
+        return httpx2.Response(200, stream=_BrokenBody())
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as http:
         sdk = AsyncOpenAI(api_key="test", http_client=http, max_retries=0)
