@@ -58,11 +58,12 @@ def test_provider_errors_share_one_base_and_keep_provider_details() -> None:
     assert (error.status_code, error.request_id) == (429, "req-1")
 
 
-def test_turn_events_match_by_shared_base_class() -> None:
-    class ProviderTurnEnd(events.TurnEnd):
-        confidence: float
+class _ProviderTurnEnd(events.TurnEnd):
+    confidence: float
 
-    event: events.Event = ProviderTurnEnd(transcript="hello", confidence=0.9)
+
+def test_turn_events_match_by_shared_base_class() -> None:
+    event: events.Event = _ProviderTurnEnd(transcript="hello", confidence=0.9)
 
     match event:
         case events.TurnEnd(transcript=transcript):

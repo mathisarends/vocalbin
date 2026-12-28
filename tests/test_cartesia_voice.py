@@ -441,17 +441,18 @@ async def test_a_socket_that_closed_between_requests_is_replaced() -> None:
     assert previous.closed == 1
 
 
+class _ReadCountingChunk:
+    type = "chunk"
+    reads = 0
+
+    @property
+    def audio(self) -> bytes:
+        self.reads += 1
+        return b"audio"
+
+
 async def test_audio_is_decoded_only_once() -> None:
-    class Chunk:
-        type = "chunk"
-        reads = 0
-
-        @property
-        def audio(self) -> bytes:
-            self.reads += 1
-            return b"audio"
-
-    chunk = Chunk()
+    chunk = _ReadCountingChunk()
     assert (await voice_speaking(FakeContext(chunk, DONE)).speak("Hi")).data == b"audio"
     assert chunk.reads == 1
 
