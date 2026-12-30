@@ -14,31 +14,29 @@ project:
 architecture:
   import_graph:
     transitive: true
+  layer_root: vocalbin
   layers:
-    core:
-      modules: [vocalbin]
-      third_party: {allow: [pydantic]}
-    openai:
-      modules: [vocalbin.openai]
-      may_depend_on: [core]
-      third_party:
-        allow: [httpx2, numpy, openai, pydantic, pydantic_settings, soxr, websockets]
-    cartesia:
-      modules: [vocalbin.cartesia]
-      may_depend_on: [core]
-      third_party: {allow: [cartesia, httpx, pydantic, pydantic_settings, websockets]}
-    deepgram:
-      modules: [vocalbin.deepgram]
-      may_depend_on: [core]
-      third_party: {allow: [deepgram, httpx, pydantic, pydantic_settings, websockets]}
-    elevenlabs:
-      modules: [vocalbin.elevenlabs]
-      may_depend_on: [core]
-      third_party: {allow: [httpx2, pydantic, pydantic_settings]}
-    piper:
-      modules: [vocalbin.piper]
-      may_depend_on: [core]
-      third_party: {allow: [piper, pydantic, pydantic_settings]}
+    core: []
+    openai: [core]
+    cartesia: [core]
+    deepgram: [core]
+    elevenlabs: [core]
+    piper: [core]
+  layer_modules:
+    core: [vocalbin]
+  third_party:
+    everywhere: [pydantic]
+    openai: [httpx2, openai, websockets]
+    cartesia: [cartesia, httpx, websockets]
+    deepgram: [deepgram, httpx, websockets]
+    elevenlabs: [httpx2]
+    piper: [piper]
+    vocalbin.openai.resampling: [numpy, soxr]
+    vocalbin.cartesia.credentials: [pydantic_settings]
+    vocalbin.deepgram.credentials: [pydantic_settings]
+    vocalbin.elevenlabs.credentials: [pydantic_settings]
+    vocalbin.openai.credentials: [pydantic_settings]
+    vocalbin.piper.config: [pydantic_settings]
   optional_imports:
     # A provider facade must import without its extra and fail on first use.
     default_entries:
@@ -53,22 +51,6 @@ architecture:
       cartesia: {imports: [cartesia, httpx]}
       piper: {imports: [piper]}
       deepgram: {imports: [deepgram, httpx]}
-  importers:
-    openai: {only: [vocalbin.openai.**]}
-    cartesia: {only: [vocalbin.cartesia.**]}
-    deepgram: {only: [vocalbin.deepgram.**]}
-    piper: {only: [vocalbin.piper.**]}
-    resampling:
-      dependencies: [numpy, soxr]
-      only: [vocalbin.openai.resampling]
-    settings:
-      dependencies: [pydantic_settings]
-      only:
-        - vocalbin.cartesia.credentials
-        - vocalbin.deepgram.credentials
-        - vocalbin.elevenlabs.credentials
-        - vocalbin.openai.credentials
-        - vocalbin.piper.config
   packages:
     - match: vocalbin
       required: [ports]
