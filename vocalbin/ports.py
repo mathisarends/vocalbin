@@ -38,7 +38,7 @@ class Voice(AsyncClosable):
         """Optionally prepare the first speech ahead of time."""
 
 
-# smelt: ignore-next[typing/prefer-inline-type-parameters] -- mypy infers invariance.
+# smelt: ignore[typing/prefer-inline-type-parameters] -- mypy infers invariance.
 class Transcriber(
     AsyncClosable,
     Generic[SourceT_contra],  # noqa: UP046 -- mypy infers invariance from Self

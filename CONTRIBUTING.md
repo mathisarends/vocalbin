@@ -41,7 +41,7 @@ the real API.
 
 ## Code conventions
 
-These follow [`AGENTS.md`](AGENTS.md):
+These follow [`AGENTS.md`](AGENTS.md) and [`smelt.yml`](smelt.yml):
 
 - Use absolute imports everywhere, including package re-exports in `__init__.py`.
 - Model provider interfaces with `ABC` and `@abstractmethod`, not `Protocol`.

@@ -11,8 +11,6 @@ OpenAI, Cartesia, Deepgram, ElevenLabs and Piper all work the same way. Audio,
 transcripts, turn events and errors are shared by all of them, while what makes a
 provider special stays a typed option.
 
-Python **3.13+**, Pydantic v2. Provider SDKs beyond OpenAI are optional extras.
-
 ## Speak and transcribe
 
 ```bash
@@ -65,8 +63,7 @@ async with voice.speak("A longer text to speak.") as speech:
 ```
 
 Leaving the block ends the request, also when playback stops early.
-`speech.cancel()` does the same from any other task, for example when the user
-interrupts. See
+`speech.cancel()` does the same from any other task. See
 [streaming](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/streaming.md).
 
 ### Speak while the text is being written
@@ -140,21 +137,14 @@ the [examples](https://github.com/mathisarends/vocalbin/blob/main/examples/micro
 
 ## Explore the library
 
-Read the [documentation on GitHub](https://github.com/mathisarends/vocalbin/blob/main/docs/index.md).
-The guides go from simple to advanced:
-
-| Task | Guide |
-| --- | --- |
-| Set options, read results and handle errors | [Voices, transcribers and results](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/voices-and-transcribers.md) |
-| Play audio as it arrives | [Streaming](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/streaming.md) |
-| Swap providers or bring your own SDK object | [Ports and shared connections](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/ports.md) |
-| Build a voice conversation with interruptions | [Live conversations](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/conversations.md) |
-| Reduce the time to first audio | [Latency](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/latency.md) |
-
-The [API reference](https://github.com/mathisarends/vocalbin/blob/main/docs/reference/api.md)
-summarizes the public API;
-[executable examples](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/examples.md)
-form a learning path from a first sentence to a full voice turn.
+The [documentation](https://github.com/mathisarends/vocalbin/blob/main/docs/index.md)
+goes from simple to advanced. It covers how to
+[swap providers or bring your own SDK object](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/ports.md)
+and [reduce the time to first audio](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/latency.md).
+Look up a class in the
+[API reference](https://github.com/mathisarends/vocalbin/blob/main/docs/reference/api.md),
+or run the
+[executable examples](https://github.com/mathisarends/vocalbin/blob/main/docs/guides/examples.md).
 
 vocalbin 0.x may change its API between minor versions. Read the
 [changelog](https://github.com/mathisarends/vocalbin/blob/main/CHANGELOG.md)

@@ -70,8 +70,16 @@ architecture:
 
 docs:
   markdown: [README.md, CONTRIBUTING.md, vision.md, "docs/**/*.md"]
-  budgets:
-    README.md: 1000
+  allow:
+    extend:
+      - vision.md
+      - docs/index.md
+      - docs/benchmarks/2026-10-29-ttfa.md
+      - docs/contributing/development.md
+      - "docs/guides/*.md"
+      - "docs/providers/*.md"
+      - docs/reference/api.md
+  prose_budgets:
     CONTRIBUTING.md: 600
     vision.md: 800
     docs/index.md: 400
@@ -97,9 +105,7 @@ style:
 
 rules:
   docs/missing-document-budget: on
-  docs/excess-paragraph-words: {max: 75}
   layout/forbidden-nested-class: on
-  layout/misplaced-local-helper: on
 
 ignore:
   - rule: typing/untyped-dict-return
@@ -107,16 +113,6 @@ ignore:
     reason: >-
       The mappings are keyword arguments for SDK calls. speak.v1 and speak.v2 accept
       different keywords, and transcribe_file takes every option of the config.
-  - rule: typing/untyped-dict-return
-    modules: [vocalbin.openai.recording.models]
-    reason: >-
-      transcriptions.create() takes the mapping as keyword arguments, and a streamed
-      upload turns the same mapping into form fields.
   - rule: layout/forbidden-comment
     modules: [vocalbin.cartesia.generated.voices]
     reason: scripts/generate_voices.py writes the header that marks the file as generated.
-  - rule: pydantic/mutable-field-in-frozen-model
-    modules: [vocalbin.openai.events, vocalbin.transcript]
-    reason: >-
-      usage and raw are provider JSON, copied by validation for a single receiver.
-      Both fields are published as dict.

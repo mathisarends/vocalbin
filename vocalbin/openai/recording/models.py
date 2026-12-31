@@ -68,6 +68,7 @@ class RecordingConfig(BaseModel):
             self._reject_unsupported_logprobs()
         return self
 
+    # smelt: ignore[typing/untyped-dict-return] -- The SDK takes it as keyword arguments.
     def request_params(self) -> dict[str, Any]:
         params = self.model_dump(
             exclude={"language", "keyterms", "extra_body"},

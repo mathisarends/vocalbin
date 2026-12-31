@@ -13,4 +13,5 @@ class Logprob(BaseModel):
 
 class TurnEnd(events.TurnEnd):
     logprobs: tuple[Logprob, ...] | None = None
+    # smelt: ignore[pydantic/mutable-field-in-frozen-model] -- Published as dict.
     usage: dict[str, JsonValue] | None = None
