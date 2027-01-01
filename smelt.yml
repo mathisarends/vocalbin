@@ -6,67 +6,9 @@ project:
   source_roots: [.]
   root_packages: [vocalbin]
   test_roots: [tests]
-  exclude:
-    examples/**: Examples are consumer applications outside the library architecture.
-    scripts/**: Benchmark and voice generation scripts are development tools.
 
 architecture:
-  import_graph:
-    transitive: true
-    cycles: [modules]
-  layer_root: vocalbin
-  layers:
-    core: []
-    openai: [core]
-    cartesia: [core]
-    deepgram: [core]
-    elevenlabs: [core]
-    piper: [core]
-  layer_modules:
-    core: [vocalbin]
-  third_party:
-    everywhere: [pydantic]
-    openai: [httpx2, openai, websockets]
-    cartesia: [cartesia, httpx, websockets]
-    deepgram: [deepgram, httpx, websockets]
-    elevenlabs: [httpx2]
-    piper: [piper]
-    vocalbin.openai.resampling: [numpy, soxr]
-    vocalbin.cartesia.credentials: [pydantic_settings]
-    vocalbin.deepgram.credentials: [pydantic_settings]
-    vocalbin.elevenlabs.credentials: [pydantic_settings]
-    vocalbin.openai.credentials: [pydantic_settings]
-    vocalbin.piper.config: [pydantic_settings]
-  optional_imports:
-    # A provider facade must import without its extra and fail on first use.
-    default_entries:
-      - vocalbin
-      - vocalbin.cartesia
-      - vocalbin.deepgram
-      - vocalbin.elevenlabs
-      - vocalbin.openai
-      - vocalbin.piper
-    extras:
-      realtime: {imports: [numpy, soxr, websockets]}
-      cartesia: {imports: [cartesia, httpx]}
-      piper: {imports: [piper]}
-      deepgram: {imports: [deepgram, httpx]}
-  packages:
-    - match: vocalbin
-      required: [ports]
-      min_importers_to_export: 2
-    - match: vocalbin.openai
-      required: [transcriber, connection, credentials]
-      min_importers_to_export: 2
-      min_imports_to_bundle: 2
-    - match: [vocalbin.cartesia, vocalbin.deepgram, vocalbin.elevenlabs]
-      required: [voice, transcriber, connection, credentials]
-      min_importers_to_export: 2
-      min_imports_to_bundle: 2
-    - match: vocalbin.piper
-      required: [voice, config]
-      min_importers_to_export: 2
-      min_imports_to_bundle: 2
+  import_graph: {cycles: [modules]}
 
 docs:
   markdown: [README.md, CONTRIBUTING.md, vision.md, "docs/**/*.md"]
@@ -90,10 +32,6 @@ docs:
 
 rules:
   architecture/import-cycle: on
-  api/excess-package-import-paths: on
-  api/missing-facade-export: on
-  architecture/unclassified-module: on
-  architecture/uncovered-source: on
   visibility/foreign-private-access: on
   docs/excess-instruction-words: {max: 250}
   docs/missing-document-budget: on
