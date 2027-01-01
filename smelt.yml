@@ -1,19 +1,19 @@
-version: 5
-extends: [.smelt/base.yml]
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathisarends/smelt/v0.43.0/docs/schema/smelt.schema.json
+version: 6
+extends: [.smelt/style.yml]
 
 project:
   source_roots: [.]
   root_packages: [vocalbin]
   test_roots: [tests]
   exclude:
-    - path: examples/**
-      reason: Examples are consumer applications outside the library architecture.
-    - path: scripts/**
-      reason: Benchmark and voice generation scripts are development tools.
+    examples/**: Examples are consumer applications outside the library architecture.
+    scripts/**: Benchmark and voice generation scripts are development tools.
 
 architecture:
   import_graph:
     transitive: true
+    cycles: [modules]
   layer_root: vocalbin
   layers:
     core: []
@@ -71,15 +71,14 @@ architecture:
 docs:
   markdown: [README.md, CONTRIBUTING.md, vision.md, "docs/**/*.md"]
   allow:
-    extend:
-      - vision.md
-      - docs/index.md
-      - docs/benchmarks/2026-10-29-ttfa.md
-      - docs/contributing/development.md
-      - "docs/guides/*.md"
-      - "docs/providers/*.md"
-      - docs/reference/api.md
+    [
+      README.md, AGENTS.md, CHANGELOG.md, CONTRIBUTING.md, vision.md, examples/README.md,
+      docs/index.md, docs/benchmarks/2026-10-29-ttfa.md, docs/contributing/development.md,
+      docs/guides/*.md, docs/providers/*.md, docs/reference/api.md,
+    ]
   prose_budgets:
+    "**/README.md": 400
+    AGENTS.md: 150
     CONTRIBUTING.md: 600
     vision.md: 800
     docs/index.md: 400
@@ -89,23 +88,28 @@ docs:
     "docs/providers/*.md": 1000
     "docs/reference/*.md": 800
 
-style:
-  imports: {style: absolute}
-  discriminator_name: type
-  navigation:
-    namespace_types:
-      - cartesia.AsyncCartesia
-      - deepgram.AsyncDeepgramClient
-      - httpx2.AsyncClient
-      - openai.AsyncOpenAI
-  errors:
-    base: vocalbin.errors.VocalbinError
-    # Wrong arguments, wrong call order and a missing extra are caller mistakes.
-    allow: [ImportError, RuntimeError, ValueError]
-
 rules:
+  architecture/import-cycle: on
+  api/excess-package-import-paths: on
+  api/missing-facade-export: on
+  architecture/unclassified-module: on
+  architecture/uncovered-source: on
+  visibility/foreign-private-access: on
+  docs/excess-instruction-words: {max: 250}
   docs/missing-document-budget: on
-  layout/forbidden-nested-class: on
+  layout/import-style-convention: {style: absolute}
+  modeling/discriminator-name-convention: {name: type}
+  # Wrong arguments, wrong call order and a missing extra are caller mistakes.
+  modeling/prefer-domain-exception:
+    base: vocalbin.errors.VocalbinError
+    allow: [ImportError, RuntimeError, ValueError]
+  api/misplaced-dunder-all: on
+  complexity/excess-attribute-depth:
+    namespace_types: [cartesia.AsyncCartesia, openai.AsyncOpenAI]
+  complexity/inline-constructor-receiver: on
+  modeling/duplicate-str-enum: on
+  pydantic/prefer-settings: on
+  typing/prefer-type-statement: on
 
 ignore:
   - rule: typing/untyped-dict-return
