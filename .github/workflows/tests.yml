@@ -29,9 +29,9 @@ jobs:
       - name: Check public API types
         run: uv run mypy
 
-      - name: Check the managed Smelt base
+      - name: Check the Smelt House Style
         if: ${{ !cancelled() }}
-        run: uv run --frozen smelt policy check --active
+        run: uv run --frozen smelt style sync --check --active
 
       - name: Lint
         if: ${{ !cancelled() }}

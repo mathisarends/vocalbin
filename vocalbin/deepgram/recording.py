@@ -76,6 +76,7 @@ class RecordingConfig(BaseModel):
     def effective_model(self) -> str:
         return self.model or "nova-3"
 
+    # smelt: ignore[typing/untyped-dict-return] -- The SDK takes it as keyword arguments.
     def request_params(self) -> dict[str, Any]:
         params = self.model_dump(exclude_none=True, mode="json", by_alias=True)
         return {**params, "model": self.effective_model}

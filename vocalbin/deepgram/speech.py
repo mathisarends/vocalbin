@@ -105,6 +105,9 @@ type VoiceName = Literal[
     "aura-2-zeus-en",
 ]
 
+# smelt: open-mapping -- speak.v1 and speak.v2 accept different keywords.
+type _SdkArguments = dict[str, Any]
+
 
 @dataclass(frozen=True, slots=True)
 class _Codec:
@@ -202,11 +205,7 @@ class VoiceConfig(BaseModel):
     def fits_a_socket(self) -> bool:
         return self._codec.can_be_headerless and self.format.container is None
 
-    @property
-    def _codec(self) -> _Codec:
-        return _CODECS[self.format.encoding]
-
-    def request_params(self) -> dict[str, Any]:
+    def request_params(self) -> _SdkArguments:
         params = self._shared_params()
         if not self._codec.has_fixed_sample_rate:
             params["sample_rate"] = self.format.sample_rate
@@ -218,14 +217,18 @@ class VoiceConfig(BaseModel):
             params["bit_rate"] = self.format.bit_rate
         return params
 
-    def socket_params(self) -> dict[str, Any]:
+    def socket_params(self) -> _SdkArguments:
         params = self._shared_params()
         params["sample_rate"] = str(self.format.sample_rate)
         if self.normalize_volume is not None:
             params["normalize_volume"] = "true" if self.normalize_volume else "false"
         return params
 
-    def _shared_params(self) -> dict[str, Any]:
+    @property
+    def _codec(self) -> _Codec:
+        return _CODECS[self.format.encoding]
+
+    def _shared_params(self) -> _SdkArguments:
         tuning = self.model_dump(
             include={"speed", "expressivity", "normalize_volume"}, exclude_none=True
         )
